@@ -81,6 +81,27 @@ export function valoresNfe(xml: string | null): Valores {
   return { base: num(tag(bloco, "vBCIBSCBS")), cbs: num(tag(gCBS, "vCBS")), ibs: num(tag(gIBS, "vIBS")) };
 }
 
+// NF-e: ICMS da nota em <total><ICMSTot> (NFE-22-A). valor_mercadoria = vProd + vFrete + vSeg + vOutro − vDesc,
+// a base do ICMS quando o IBS/CBS fica fora dela; comparando com vBC (e vIPI) o Cockpit vê se o IBS/CBS entrou.
+export interface IcmsNfe {
+  base_icms: number | null;
+  valor_icms: number | null;
+  valor_mercadoria: number | null;
+  valor_ipi: number | null;
+}
+export function icmsNfe(xml: string | null): IcmsNfe {
+  const bloco = xml ? /<ICMSTot>([\s\S]*?)<\/ICMSTot>/.exec(xml)?.[1] : undefined;
+  if (!bloco) return { base_icms: null, valor_icms: null, valor_mercadoria: null, valor_ipi: null };
+  const v = (nome: string) => num(tag(bloco, nome)) ?? 0;
+  const mercadoria = v("vProd") + v("vFrete") + v("vSeg") + v("vOutro") - v("vDesc");
+  return {
+    base_icms: num(tag(bloco, "vBC")),
+    valor_icms: num(tag(bloco, "vICMS")),
+    valor_mercadoria: Math.round(mercadoria * 100) / 100,
+    valor_ipi: num(tag(bloco, "vIPI")),
+  };
+}
+
 // NFS-e nacional: o grupo <IBSCBS> da nota (o que tem <totCIBS>): base em <valores><vBC>,
 // IBS em gIBS/vIBSTot e CBS em gCBS/vCBS. Competência e série vêm da DPS.
 export function valoresNfse(xml: string | null): Valores & { competencia: string | null; serie: string | null } {
@@ -104,6 +125,7 @@ export function valoresNfse(xml: string | null): Valores & { competencia: string
 /** Uma NF-e como viaja para o Cockpit: só o cabeçalho e os valores de CBS/IBS (sem XML). */
 export function montarNfe(n: Record<string, any>) {
   const v = valoresNfe(n.raw_xml ?? null);
+  const icms = icmsNfe(n.raw_xml ?? null);
   return {
     chave: n.chave_acesso as string,
     modelo: "NF-e",
@@ -118,6 +140,7 @@ export function montarNfe(n: Record<string, any>) {
     base_cbs: v.base,
     valor_cbs: v.cbs,
     valor_ibs: v.ibs,
+    ...icms,
     // NF-e: o Hub não acompanha o cancelamento no fisco (PLANO-NFE, regra 2): null = não se sabe.
     cancelada: null,
     chegou_em: n.imported_at ?? null,

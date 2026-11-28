@@ -6,7 +6,7 @@
 // Janela SÓ DE LEITURA para o Cockpit CBS (projeto cbs-api) buscar as NOTAS RECEBIDAS:
 //   - NF-e de produto (compras_nfe, entrada pela Riosoft/Arqimport);
 //   - NFS-e (v_nfse_recebida + XML de nfse_adn_doc, ambiente nacional).
-// Só o cabeçalho e os valores de CBS/IBS lidos do XML (sem o XML: o Cockpit não precisa dele). Só CNPJ: documento
+// Só o cabeçalho, os valores de CBS/IBS e (NF-e, NFE-22-A) o ICMS da nota, lidos do XML (sem o XML: o Cockpit não precisa dele). Só CNPJ: documento
 // que não tem 14 dígitos sai sem número e sem nome (LGPD). Não grava nada nas tabelas de notas; registra cada
 // chamada em cbs_exportacao_log (o mesmo registro da VND-10, com apos = 'recebidas:<tipo>:<chave>').
 //
@@ -24,7 +24,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { chaveConfere, lerPedido, montarNfe, montarNfse } from "./logica.ts";
 
-const VERSAO = "v1-2026-11-26";
+const VERSAO = "v2-2026-11-28"; // v2: ICMS da NF-e (NFE-22-A)
 const JOB_NAME = "exportar-notas-cbs";
 
 const COLS_NFE =

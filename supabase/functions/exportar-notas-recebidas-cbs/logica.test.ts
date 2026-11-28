@@ -1,13 +1,13 @@
 // deno test supabase/functions/exportar-notas-recebidas-cbs/logica.test.ts
 import { assert, assertEquals } from "jsr:@std/assert@1.0.8";
-import { chaveConfere, cnpj, lerPedido, montarNfe, montarNfse, valoresNfe, valoresNfse } from "./logica.ts";
+import { chaveConfere, cnpj, icmsNfe, lerPedido, montarNfe, montarNfse, valoresNfe, valoresNfse } from "./logica.ts";
 
 const HOJE = "2026-11-26";
 const NFE44 = "35261111222333000181550010000001231000000010";
 const NFSE50 = "35503081112223330001810000000000012326110000000010";
 
 // Trechos com o formato real (NT 2025.002 e NFS-e nacional); números e chaves fictícios.
-const XML_NFE = `<nfeProc><NFe><infNFe><total><ICMSTot><vNF>4329.99</vNF></ICMSTot>
+const XML_NFE = `<nfeProc><NFe><infNFe><total><ICMSTot><vBC>4329.99</vBC><vICMS>519.60</vICMS><vProd>4300.00</vProd><vFrete>29.99</vFrete><vDesc>0.00</vDesc><vIPI>0.00</vIPI><vNF>4329.99</vNF></ICMSTot>
   <IBSCBSTot>
     <vBCIBSCBS>4329.99</vBCIBSCBS>
     <gIBS><gIBSUF><vDif>0.00</vDif><vDevTrib>0.00</vDevTrib><vIBSUF>4.33</vIBSUF></gIBSUF>
@@ -74,4 +74,12 @@ Deno.test("montagem: sem XML na saída, CPF sem número nem nome, NFS-e cancelad
   assertEquals(nfse.emitente_nome, null);
   assertEquals(nfse.cancelada, true);
   assertEquals(nfse.valor_cbs, 3.7);
+});
+
+Deno.test("NF-e: ICMS da nota (NFE-22-A): base, valor, mercadoria e IPI", () => {
+  assertEquals(icmsNfe(XML_NFE), { base_icms: 4329.99, valor_icms: 519.6, valor_mercadoria: 4329.99, valor_ipi: 0 });
+  assertEquals(icmsNfe("<NFe/>"), { base_icms: null, valor_icms: null, valor_mercadoria: null, valor_ipi: null });
+  const nfe = montarNfe({ chave_acesso: NFE44, raw_xml: XML_NFE, emitente_cnpj: "11222333000181" });
+  assertEquals(nfe.base_icms, 4329.99);
+  assertEquals(nfe.valor_mercadoria, 4329.99);
 });
