@@ -235,7 +235,7 @@ const ComprasNotasServico = () => {
   };
 
   const alvoBadge = (r: NfseRecebida) => {
-    // Vínculo por outro caminho que não o número no mesmo CNPJ (citado na nota, outra filial, sem o ano): "*" + dica
+    // Vínculo por outro caminho que não o número no mesmo CNPJ (citado na nota, outra filial, sem o ano, mesmo cadastro): "*" + dica
     const vinculo = textoVinculoAlvo(r);
     if (r.situacao_alvo === "lancada_nfse")
       return (

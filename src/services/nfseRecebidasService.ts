@@ -19,7 +19,12 @@ export type SituacaoAlvo = "lancada_nfse" | "lancada_outra_especie" | "nao_lanca
 export type PagamentoAlvo = "pago" | "em_aberto" | "parcial" | "agrupado" | "baixa_sem_prova";
 
 /** Como o título do Alvo foi ligado à NFS-e (coluna alvo_vinculo da v_nfse_recebida). */
-export type VinculoAlvo = "numero" | "citado_na_nota" | "numero_outra_filial" | "numero_sem_ano";
+export type VinculoAlvo =
+  | "numero"
+  | "citado_na_nota"
+  | "numero_outra_filial"
+  | "numero_sem_ano"
+  | "numero_mesmo_cadastro";
 
 export interface NfseRecebida {
   nsu: number;
@@ -49,11 +54,12 @@ export interface NfseRecebida {
   dias_desde_emissao: number | null;
   /**
    * Como o título do Alvo foi achado: pelo número da NFS-e; pelo número que a nota cita (ex.: fatura — NFSE-1.2-B);
-   * pelo mesmo número no cadastro de outra filial do prestador; ou pelo número sem o prefixo do ano (NFSE-1.18).
+   * pelo mesmo número no cadastro de outra filial do prestador; pelo número sem o prefixo do ano (NFSE-1.18); ou pelo
+   * mesmo número no mesmo cadastro do fornecedor no Alvo, com outro CPF/CNPJ no título (NFSE-1.19-A).
    */
   alvo_vinculo: VinculoAlvo | null;
   alvo_doc_numero: string | null;
-  /** CNPJ do título achado no Alvo (difere de prestador_doc quando o vínculo é "numero_outra_filial"). */
+  /** CPF/CNPJ do título achado no Alvo (difere de prestador_doc nos vínculos "numero_outra_filial" e "numero_mesmo_cadastro"). */
   alvo_cnpj: string | null;
 }
 

@@ -44,7 +44,7 @@ export const formatBytes = (n: number | null | undefined) => {
 export const hojeBrt = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
 
 /**
- * Explica um vínculo com o Alvo que NÃO é pelo número da própria nota no mesmo CNPJ (NFSE-1.2-B e NFSE-1.18).
+ * Explica um vínculo com o Alvo que NÃO é pelo número da própria nota no mesmo CNPJ (NFSE-1.2-B, NFSE-1.18 e NFSE-1.19-A).
  * null = vínculo normal (ou nenhum): nada a avisar.
  */
 export const textoVinculoAlvo = (n: {
@@ -62,6 +62,8 @@ export const textoVinculoAlvo = (n: {
       return `Lançada no Alvo no cadastro de outra filial do prestador: CNPJ ${formatDoc(n.alvo_cnpj)} (a nota é do CNPJ ${formatDoc(n.prestador_doc)}), com o mesmo número e o mesmo valor.`;
     case "numero_sem_ano":
       return `Lançada no Alvo com o número ${n.alvo_doc_numero ?? "—"}, sem o prefixo do ano do número da nota (${n.numero ?? "—"}), no mesmo CNPJ e com o mesmo valor.`;
+    case "numero_mesmo_cadastro":
+      return `Lançada no Alvo no mesmo cadastro do fornecedor, mas com outro documento no título: ${formatDoc(n.alvo_cnpj)} (a nota é do ${formatDoc(n.prestador_doc)}), com o mesmo número e o mesmo valor.`;
     default:
       return null;
   }

@@ -37,6 +37,20 @@ describe("textoVinculoAlvo", () => {
     expect(t).toContain("(2600000000053)");
   });
 
+  it("mesmo cadastro (NFSE-1.19-A): mostra o CPF do título e o CNPJ da nota", () => {
+    const t = textoVinculoAlvo({
+      ...base,
+      alvo_vinculo: "numero_mesmo_cadastro",
+      alvo_cnpj: "00519187814",
+      prestador_doc: "45304934000155",
+      numero: "94",
+      alvo_doc_numero: "94",
+    });
+    expect(t).toContain("mesmo cadastro do fornecedor");
+    expect(t).toContain("005.191.878-14");
+    expect(t).toContain("45.304.934/0001-55");
+  });
+
   it("citado na nota: mantém o texto da NFSE-1.2-B", () => {
     const t = textoVinculoAlvo({ ...base, alvo_vinculo: "citado_na_nota", alvo_especies: "DIV", alvo_doc_numero: "168240607" });
     expect(t).toBe("No Alvo com outro número: DIV 168240607, que a própria nota cita na descrição (mesmo CNPJ e mesmo valor).");
