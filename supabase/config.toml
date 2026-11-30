@@ -108,3 +108,8 @@ verify_jwt = false
 # A auth real é o x-api-key (segredo CBS_EXPORT_KEY) dentro da função.
 [functions.exportar-notas-cbs]
 verify_jwt = false
+
+# entregar-boleto-nfse (PLANO-NFSE, NFSE-1.20 — porta do boleto do Klaus): chamada pelo servidor dos agentes, sem
+# JWT. A auth real é o gate x-api-key = KLAUS_BOLETO_KEY na função (sem o segredo, a porta fica fechada).
+[functions.entregar-boleto-nfse]
+verify_jwt = false

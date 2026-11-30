@@ -1,0 +1,145 @@
+// =====================================================================
+// Edge Function: entregar-boleto-nfse   (NOTAS DE SERVIÇO · porta do boleto do Klaus)   v1
+// PLANO-NFSE.md — NFSE-1.20. OK do Pedro em 30/11/2026 ("sim, prepare a porta" / "sim, pode seguir com a porta").
+// =====================================================================
+// Por quê: a regra do lançamento de NFS-e no Alvo exige o boleto anexado no Hub (etapa 5) e o anexa também no Alvo.
+// O Klaus (agente no servidor da P&F) não entra no Hub; esta é a única porta, e entrega SÓ isto: o PDF do boleto
+// ativo de UMA NFS-e, pela chave de acesso. Não lista notas, não lê outra tabela, não grava no Hub — fora o registro
+// de cada entrega em public.nfse_boleto_entrega.
+//
+// POST, header x-api-key = segredo KLAUS_BOLETO_KEY (só desta porta; o mesmo guardado no cofre do Klaus,
+// ~/.cofre/hub-boleto). Sem o segredo configurado a porta fica fechada (500). Sem a linha do interruptor ou com
+// sync_settings 'entregar-boleto-nfse' enabled = false → 503.
+//   { "chave_acesso": "<50 dígitos>" }
+//     200 → { ok, chave_acesso, versao, boletos: [{ anexo_id, nome_original, tamanho_bytes, enviado_em, sha256,
+//            pdf_base64 }] }   (os boletos ativos da nota — normalmente 1; até 5 se houver um por parcela)
+//     404 → nenhum boleto anexado (ou todos substituídos/removidos)
+//     400 → chave inválida · 401 → segredo errado · 429 → mais de 30 pedidos na última hora
+// Pedido sem o segredo certo não é registrado (não deixa qualquer um escrever no Hub). Sem registro, não entrega.
+// SECRETS: KLAUS_BOLETO_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+// Deploy: verify_jwt = false (auth real = x-api-key), no config.toml.
+// Fechar a porta: apagar o segredo KLAUS_BOLETO_KEY no painel, ou desligar o interruptor (rollback do NFSE-1.20).
+// =====================================================================
+
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import { encodeBase64 } from "jsr:@std/encoding@1/base64";
+import {
+  BUCKET_BOLETO, LIMITE_BYTES_TOTAL, LIMITE_POR_HORA, chaveConfere, hex, lerChaveAcesso, pareceePdf,
+} from "./logica.ts";
+
+const VERSAO = "v1-2026-11-30";
+const JOB_NAME = "entregar-boleto-nfse";
+
+type Registro = {
+  resultado: "entregue" | "sem_boleto" | "chave_invalida" | "limite" | "erro";
+  chave_acesso?: string | null;
+  qtd_boletos?: number;
+  bytes?: number;
+  anexo_ids?: string[];
+  detalhe?: string;
+};
+
+Deno.serve(async (req: Request) => {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+  if (req.method !== "POST") return json({ error: "Use POST" }, 405);
+
+  const esperada = Deno.env.get("KLAUS_BOLETO_KEY");
+  if (!esperada) return json({ error: "Porta fechada: segredo KLAUS_BOLETO_KEY não configurado" }, 500);
+  if (!chaveConfere(req.headers.get("x-api-key"), esperada)) return json({ error: "Não autorizado" }, 401);
+
+  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+    auth: { persistSession: false },
+  });
+  const registrar = async (r: Registro) => {
+    const { error } = await supabase.from("nfse_boleto_entrega").insert({ ...r, versao: VERSAO });
+    return error;
+  };
+
+  // Interruptor: sem a linha, ou desligado, a porta fica fechada.
+  const { data: settings, error: errSet } = await supabase
+    .from("sync_settings")
+    .select("enabled, paused_reason")
+    .eq("job_name", JOB_NAME)
+    .maybeSingle();
+  if (errSet) return json({ error: "Falha ao ler o interruptor da porta" }, 500);
+  if (!settings || settings.enabled === false) {
+    return json({ error: `Porta desligada no Hub: ${settings?.paused_reason || "sem a linha do interruptor"}` }, 503);
+  }
+
+  const corpo = await req.json().catch(() => null);
+  const chave = lerChaveAcesso(corpo);
+
+  // Limite por hora, contando todo pedido registrado (inclusive os recusados).
+  const desde = new Date(Date.now() - 3600_000).toISOString();
+  const { count, error: errCont } = await supabase
+    .from("nfse_boleto_entrega")
+    .select("id", { count: "exact", head: true })
+    .gte("criado_em", desde);
+  if (errCont) return json({ error: "Falha ao conferir o limite" }, 500);
+  if ((count ?? 0) >= LIMITE_POR_HORA) {
+    await registrar({ resultado: "limite", chave_acesso: chave });
+    return json({ error: `Limite de ${LIMITE_POR_HORA} pedidos por hora atingido` }, 429);
+  }
+
+  if (!chave) {
+    const v = (corpo as Record<string, unknown> | null)?.chave_acesso;
+    await registrar({ resultado: "chave_invalida", chave_acesso: typeof v === "string" ? v.slice(0, 60) : null });
+    return json({ error: "chave_acesso deve ter exatamente 50 dígitos" }, 400);
+  }
+
+  const { data: anexos, error: errAnx } = await supabase
+    .from("nfse_anexo")
+    .select("id, bucket_id, storage_path, nome_original, tamanho_bytes, enviado_em")
+    .eq("chave_acesso", chave)
+    .eq("tipo", "boleto")
+    .is("substituido_em", null)
+    .is("removido_em", null)
+    .order("enviado_em", { ascending: true })
+    .limit(5);
+  if (errAnx) {
+    await registrar({ resultado: "erro", chave_acesso: chave, detalhe: `anexos: ${errAnx.message}`.slice(0, 500) });
+    return json({ error: "Falha ao ler os anexos da nota" }, 500);
+  }
+  if (!anexos || anexos.length === 0) {
+    await registrar({ resultado: "sem_boleto", chave_acesso: chave });
+    return json({ ok: false, chave_acesso: chave, error: "Nenhum boleto anexado no Hub para esta nota" }, 404);
+  }
+
+  const boletos: Array<Record<string, unknown>> = [];
+  let total = 0;
+  for (const a of anexos) {
+    const falha = async (motivo: string, status = 500) => {
+      await registrar({ resultado: "erro", chave_acesso: chave, detalhe: `${a.id}: ${motivo}`.slice(0, 500) });
+      return json({ error: `Boleto ${a.id}: ${motivo}` }, status);
+    };
+    if (a.bucket_id !== BUCKET_BOLETO) return await falha("anexo fora da pasta de boletos");
+    const { data: arquivo, error: errArq } = await supabase.storage.from(a.bucket_id).download(a.storage_path);
+    if (errArq || !arquivo) return await falha(`não foi possível ler o arquivo (${errArq?.message ?? "vazio"})`);
+    const bytes = new Uint8Array(await arquivo.arrayBuffer());
+    if (!pareceePdf(bytes)) return await falha("o arquivo não é um PDF");
+    total += bytes.length;
+    if (total > LIMITE_BYTES_TOTAL) return await falha("boletos grandes demais para uma resposta", 413);
+    boletos.push({
+      anexo_id: a.id,
+      nome_original: a.nome_original,
+      tamanho_bytes: bytes.length,
+      enviado_em: a.enviado_em,
+      sha256: hex(await crypto.subtle.digest("SHA-256", bytes)),
+      pdf_base64: encodeBase64(bytes),
+    });
+  }
+
+  // Sem registro, não entrega.
+  const errReg = await registrar({
+    resultado: "entregue",
+    chave_acesso: chave,
+    qtd_boletos: boletos.length,
+    bytes: total,
+    anexo_ids: boletos.map((b) => String(b.anexo_id)),
+  });
+  if (errReg) return json({ error: "Falha ao registrar a entrega; nada foi entregue" }, 500);
+
+  return json({ ok: true, chave_acesso: chave, versao: VERSAO, boletos });
+});
