@@ -91,6 +91,10 @@ export interface ResultadoNfseRecebidas {
   atualizado_em: string | null;
   /** Menor vencimento no espelho do contas a pagar — antes disso o eixo "No Alvo" não tem dado. */
   alvo_espelho_desde: string | null;
+  /** NFSE-1.19-C: última leitura do contas a pagar do Alvo (fin_parcelas_pagar) — a coluna "No Alvo" depende dela. */
+  titulos_lidos_em?: string | null;
+  /** NFSE-1.19-C: último lançamento (MovEstq) lido pelo espelho de lançamentos (rastreio_nf). */
+  lancamentos_lidos_em?: string | null;
   indicadores: IndicadoresNfse;
   itens: NfseRecebida[];
 }
@@ -253,7 +257,13 @@ export interface DetalheNfse {
   movestq: MovEstqNfse | null;
   anexos: AnexoNfse[];
   docfin: { parcelas: ParcelaDocFin[] };
-  meta: { adn_lido_em: string | null; titulos_lidos_em: string | null; alvo_espelho_desde: string | null };
+  meta: {
+    adn_lido_em: string | null;
+    titulos_lidos_em: string | null;
+    /** NFSE-1.19-C */
+    lancamentos_lidos_em?: string | null;
+    alvo_espelho_desde: string | null;
+  };
 }
 
 export const BUCKET_ANEXO: Record<TipoAnexoNfse, string> = { nf: "nfse-nf-pdf", boleto: "nfse-boleto-pdf" };

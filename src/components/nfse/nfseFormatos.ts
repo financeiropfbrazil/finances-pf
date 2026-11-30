@@ -40,6 +40,13 @@ export const formatBytes = (n: number | null | undefined) => {
   return `${(n / 1024 / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB`;
 };
 
+/**
+ * Quando o Hub lê o contas a pagar do Alvo (fin_parcelas_pagar): job 30 às 06h40 e 12h40 e job 43 de hora em hora às :35,
+ * das 8h35 às 11h35 e das 13h35 às 18h35 — dias úteis (LR-PAG F3, PLANO-PEDIDOS). Lançamento feito depois da última
+ * leitura só aparece na seguinte.
+ */
+export const HORARIOS_LEITURA_TITULOS = "06h40, 12h40 e de hora em hora das 8h35 às 18h35, dias úteis";
+
 /** Hoje em "YYYY-MM-DD" no horário de Brasília (para comparar com datas de vencimento). */
 export const hojeBrt = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
 

@@ -36,7 +36,14 @@ import { buscarComentariosLote } from "@/services/notaComentariosService";
 import { buscarAprovacaoPedidos, buscarSugeridosNfse, pedidosDaLinha, separarPedidos } from "@/services/pedidosNotasExport";
 import { buscarTiposLanc, rotuloTipoLanc, type TipoLanc } from "@/services/alvoTipoLancService";
 import { buscarRelatorioQuestor, exportarQuestorXLSX } from "@/services/notasQuestorExport";
-import { formatCurrency, formatDate, formatDoc, formatInstanteBrt, textoVinculoAlvo } from "@/components/nfse/nfseFormatos";
+import {
+  HORARIOS_LEITURA_TITULOS,
+  formatCurrency,
+  formatDate,
+  formatDoc,
+  formatInstanteBrt,
+  textoVinculoAlvo,
+} from "@/components/nfse/nfseFormatos";
 
 const ROTULO_FISCO: Record<SituacaoFisco, string> = {
   normal: "Normal",
@@ -324,6 +331,14 @@ const ComprasNotasServico = () => {
           <span className="text-[11px] text-muted-foreground" title="Última leitura do ambiente nacional (horário de Brasília)">
             Notas do ADN lidas até {formatInstanteBrt(dados?.atualizado_em)}
           </span>
+          {/* NFSE-1.19-C: a coluna "No Alvo" é tão nova quanto a última leitura do Alvo — sem a hora, atraso parecia erro */}
+          <span
+            className="text-[11px] text-muted-foreground"
+            title={`A coluna "No Alvo" vem do contas a pagar do Alvo, lido às ${HORARIOS_LEITURA_TITULOS}. Lançamento feito depois da última leitura ainda aparece como não lançado.`}
+          >
+            Alvo: contas a pagar lido em {formatInstanteBrt(dados?.titulos_lidos_em)} · último lançamento lido em{" "}
+            {formatInstanteBrt(dados?.lancamentos_lidos_em)}
+          </span>
           <Button
             variant="outline"
             size="sm"
@@ -414,8 +429,9 @@ const ComprasNotasServico = () => {
       </div>
       <p className="text-[11px] text-muted-foreground -mt-4">
         No fisco: o que o ambiente nacional diz da nota (eventos de cancelamento e substituição). No Alvo: título da
-        nota no contas a pagar do Alvo (CNPJ do prestador + número), lido às 06h40 e às 12h40 (dias úteis) — nota
-        lançada aparece na leitura seguinte. O espelho só tem títulos com vencimento a partir de {espelhoDesde}: nota mais antiga fica
+        nota no contas a pagar do Alvo (CNPJ do prestador + número), lido às {HORARIOS_LEITURA_TITULOS} — nota
+        lançada aparece na leitura seguinte. Sem título, "Lançada sem título" quando o Alvo tem o lançamento da nota mas o
+        financeiro não. O espelho só tem títulos com vencimento a partir de {espelhoDesde}: nota mais antiga fica
         "Sem dado do Alvo".
       </p>
 

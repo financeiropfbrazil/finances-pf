@@ -62,7 +62,16 @@ import {
   type PedidoVinculado,
   type TipoAnexoNfse,
 } from "@/services/nfseRecebidasService";
-import { formatBytes, formatCurrency, formatDate, formatDoc, formatInstanteBrt, hojeBrt, textoVinculoAlvo } from "./nfseFormatos";
+import {
+  HORARIOS_LEITURA_TITULOS,
+  formatBytes,
+  formatCurrency,
+  formatDate,
+  formatDoc,
+  formatInstanteBrt,
+  hojeBrt,
+  textoVinculoAlvo,
+} from "./nfseFormatos";
 import { useTipoLanc } from "@/services/alvoTipoLancService";
 import { EtapaComentarios, estadoComentarios, useComentariosNota } from "@/components/notas/EtapaComentarios";
 
@@ -1204,14 +1213,14 @@ function Etapas({
                 <LinhaParcela key={`${p.chave_docfin}-${p.sequencia}-${i}`} p={p} total={parcelas.length} hoje={hoje} />
               ))}
               <p className="mt-1 text-[10px] text-muted-foreground">
-                Títulos lidos do Alvo em {formatInstanteBrt(d.meta.titulos_lidos_em)} (06h40 e 12h40, dias úteis)
+                Títulos lidos do Alvo em {formatInstanteBrt(d.meta.titulos_lidos_em)} ({HORARIOS_LEITURA_TITULOS})
               </p>
             </>
           ) : (
             <Aviso>
               {semDado
                 ? `O espelho do contas a pagar começa em ${espelhoDesde}.`
-                : "A nota ainda não tem título no contas a pagar do Alvo. Depois do lançamento, o título aparece na próxima leitura (06h40 ou 12h40, dias úteis)."}
+                : `A nota ainda não tem título no contas a pagar do Alvo. Depois do lançamento, o título aparece na próxima leitura (${HORARIOS_LEITURA_TITULOS}).`}
             </Aviso>
           )}
         </Coluna>
@@ -1222,7 +1231,8 @@ function Etapas({
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
         <span>
           Fisco (ADN) lido até {formatInstanteBrt(d.meta.adn_lido_em)} · Alvo: títulos lidos em{" "}
-          {formatInstanteBrt(d.meta.titulos_lidos_em)}
+          {formatInstanteBrt(d.meta.titulos_lidos_em)} · último lançamento lido em{" "}
+          {formatInstanteBrt(d.meta.lancamentos_lidos_em)}
         </span>
         <Button variant="ghost" size="sm" className="h-6 gap-1 text-[11px]" onClick={onAtualizar} disabled={atualizando}>
           {atualizando ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />} Atualizar etapas
