@@ -51,6 +51,12 @@ describe("textoVinculoAlvo", () => {
     expect(t).toContain("45.304.934/0001-55");
   });
 
+  it("lançamento sem título (NFSE-1.19-B1): cita o lançamento e o financeiro", () => {
+    const t = textoVinculoAlvo({ ...base, alvo_vinculo: "lancamento_sem_titulo", alvo_chave_movestq: 22199, alvo_cnpj: null });
+    expect(t).toContain("lançamento 22199");
+    expect(t).toContain("sem título no contas a pagar");
+  });
+
   it("citado na nota: mantém o texto da NFSE-1.2-B", () => {
     const t = textoVinculoAlvo({ ...base, alvo_vinculo: "citado_na_nota", alvo_especies: "DIV", alvo_doc_numero: "168240607" });
     expect(t).toBe("No Alvo com outro número: DIV 168240607, que a própria nota cita na descrição (mesmo CNPJ e mesmo valor).");

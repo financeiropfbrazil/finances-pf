@@ -136,6 +136,7 @@ const ComprasNotasServico = () => {
     const ROTULO_ALVO: Record<string, string> = {
       lancada_nfse: "lançada",
       lancada_outra_especie: "lançada em outra espécie",
+      lancada_sem_titulo: "lançada sem título no financeiro",
       nao_lancada: "não lançada",
       sem_dado_alvo: "sem dado",
     };
@@ -252,6 +253,12 @@ const ComprasNotasServico = () => {
         >
           Lançada como {r.alvo_especies || "outra espécie"}
           {vinculo ? "*" : ""}
+        </Badge>
+      );
+    if (r.situacao_alvo === "lancada_sem_titulo")
+      return (
+        <Badge variant="outline" className="text-[10px] border-warning text-warning" title={vinculo ?? undefined}>
+          Lançada sem título{r.alvo_data_entrada ? ` ${formatDate(r.alvo_data_entrada)}` : ""}
         </Badge>
       );
     if (r.situacao_alvo === "sem_dado_alvo")
@@ -399,6 +406,7 @@ const ComprasNotasServico = () => {
             <SelectItem value="todas">No Alvo: todas</SelectItem>
             <SelectItem value="lancada_nfse">No Alvo: lançada</SelectItem>
             <SelectItem value="lancada_outra_especie">No Alvo: lançada em outra espécie</SelectItem>
+            <SelectItem value="lancada_sem_titulo">No Alvo: lançada sem título no financeiro</SelectItem>
             <SelectItem value="nao_lancada">No Alvo: não lançada</SelectItem>
             <SelectItem value="sem_dado_alvo">No Alvo: sem dado (nota antiga)</SelectItem>
           </SelectContent>

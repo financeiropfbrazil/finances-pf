@@ -929,7 +929,10 @@ function Etapas({
   const espelhoDesde = formatDate(d.meta.alvo_espelho_desde);
   const vinculados = d.pedidos.vinculados ?? [];
   const candidatos = d.pedidos.candidatos ?? [];
-  const lancada = n.situacao_alvo === "lancada_nfse" || n.situacao_alvo === "lancada_outra_especie";
+  const lancada =
+    n.situacao_alvo === "lancada_nfse" ||
+    n.situacao_alvo === "lancada_outra_especie" ||
+    n.situacao_alvo === "lancada_sem_titulo";
   const semDado = n.situacao_alvo === "sem_dado_alvo";
   // Título achado por outro caminho que não o número da nota no mesmo CNPJ: número citado na nota (NFSE-1.2-B, ex.:
   // fatura da Microsoft lançada como DIV), outra filial do prestador ou número sem o prefixo do ano (NFSE-1.18)

@@ -44,7 +44,8 @@ export const formatBytes = (n: number | null | undefined) => {
 export const hojeBrt = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
 
 /**
- * Explica um vínculo com o Alvo que NÃO é pelo número da própria nota no mesmo CNPJ (NFSE-1.2-B, NFSE-1.18 e NFSE-1.19-A).
+ * Explica um vínculo com o Alvo que NÃO é pelo número da própria nota no mesmo CNPJ (NFSE-1.2-B, NFSE-1.18, NFSE-1.19-A e
+ * NFSE-1.19-B1).
  * null = vínculo normal (ou nenhum): nada a avisar.
  */
 export const textoVinculoAlvo = (n: {
@@ -52,6 +53,7 @@ export const textoVinculoAlvo = (n: {
   alvo_especies: string | null;
   alvo_doc_numero: string | null;
   alvo_cnpj?: string | null;
+  alvo_chave_movestq?: number | null;
   prestador_doc: string | null;
   numero: string | null;
 }): string | null => {
@@ -62,6 +64,8 @@ export const textoVinculoAlvo = (n: {
       return `Lançada no Alvo no cadastro de outra filial do prestador: CNPJ ${formatDoc(n.alvo_cnpj)} (a nota é do CNPJ ${formatDoc(n.prestador_doc)}), com o mesmo número e o mesmo valor.`;
     case "numero_sem_ano":
       return `Lançada no Alvo com o número ${n.alvo_doc_numero ?? "—"}, sem o prefixo do ano do número da nota (${n.numero ?? "—"}), no mesmo CNPJ e com o mesmo valor.`;
+    case "lancamento_sem_titulo":
+      return `Lançada no Alvo (lançamento ${n.alvo_chave_movestq ?? "—"}), mas sem título no contas a pagar: o financeiro não tem parcela desta nota para pagar. Conferir com o financeiro.`;
     case "numero_mesmo_cadastro":
       return `Lançada no Alvo no mesmo cadastro do fornecedor, mas com outro documento no título: ${formatDoc(n.alvo_cnpj)} (a nota é do ${formatDoc(n.prestador_doc)}), com o mesmo número e o mesmo valor.`;
     default:
