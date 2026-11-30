@@ -1,11 +1,14 @@
 // =====================================================================
-// Edge Function: entregar-boleto-nfse   (NOTAS DE SERVIÇO · porta do boleto do Klaus)   v1
+// Edge Function: entregar-boleto-nfse   (NOTAS DE SERVIÇO · porta do boleto do Klaus)   v2
 // PLANO-NFSE.md — NFSE-1.20. OK do Pedro em 30/11/2026 ("sim, prepare a porta" / "sim, pode seguir com a porta").
+// v2 — NFSE-1.21 (30/11/2026, "sim, mas não pode ser na mesma porta?"): a mesma porta responde também a FILA das
+// notas prontas para lançar ({ "acao": "fila" }), pela função public.nfse_fila_lancamento() (só leitura).
 // =====================================================================
 // Por quê: a regra do lançamento de NFS-e no Alvo exige o boleto anexado no Hub (etapa 5) e o anexa também no Alvo.
 // O Klaus (agente no servidor da P&F) não entra no Hub; esta é a única porta, e entrega SÓ isto: o PDF do boleto
-// ativo de UMA NFS-e, pela chave de acesso. Não lista notas, não lê outra tabela, não grava no Hub — fora o registro
-// de cada entrega em public.nfse_boleto_entrega.
+// ativo de UMA NFS-e, pela chave de acesso, e (v2) a fila das NFS-e não lançadas no Alvo com boleto anexado, com os
+// pedidos candidatos e a aprovação de cada um. Não grava no Hub — fora o registro de cada pedido em
+// public.nfse_boleto_entrega (coluna acao: boleto | fila).
 //
 // POST, header x-api-key = segredo KLAUS_BOLETO_KEY (só desta porta; o mesmo guardado no cofre do Klaus,
 // ~/.cofre/hub-boleto). Sem o segredo configurado a porta fica fechada (500). Sem a linha do interruptor ou com
@@ -15,6 +18,12 @@
 //            pdf_base64 }] }   (os boletos ativos da nota — normalmente 1; até 5 se houver um por parcela)
 //     404 → nenhum boleto anexado (ou todos substituídos/removidos)
 //     400 → chave inválida · 401 → segredo errado · 429 → mais de 30 pedidos na última hora
+//   { "acao": "fila" }
+//     200 → { ok, versao, gerado_em, lancamentos_lidos_em, titulos_lidos_em, notas: [{ chave_acesso, numero,
+//            prestador_nome, prestador_doc, data_emissao, valor_servico, valor_liquido, dias_desde_emissao,
+//            situacao_fisco, boleto: { anexado_em, qtd }, pedidos: [...], pedido_sugerido,
+//            situacao: pronta | pedido_nao_aprovado | pedido_a_definir | sem_pedido }] }
+//     ("não lançada" = o que o Hub sabia na última leitura do Alvo: o Klaus confere no Alvo antes de lançar.)
 // Pedido sem o segredo certo não é registrado (não deixa qualquer um escrever no Hub). Sem registro, não entrega.
 // SECRETS: KLAUS_BOLETO_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
 // Deploy: verify_jwt = false (auth real = x-api-key), no config.toml.
@@ -24,13 +33,14 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 import {
-  BUCKET_BOLETO, LIMITE_BYTES_TOTAL, LIMITE_POR_HORA, chaveConfere, hex, lerChaveAcesso, pareceePdf,
+  BUCKET_BOLETO, LIMITE_BYTES_TOTAL, LIMITE_POR_HORA, chaveConfere, hex, lerAcao, lerChaveAcesso, pareceePdf,
 } from "./logica.ts";
 
-const VERSAO = "v1-2026-11-30";
+const VERSAO = "v2-2026-11-30";
 const JOB_NAME = "entregar-boleto-nfse";
 
 type Registro = {
+  acao?: "boleto" | "fila";
   resultado: "entregue" | "sem_boleto" | "chave_invalida" | "limite" | "erro";
   chave_acesso?: string | null;
   qtd_boletos?: number;
@@ -69,7 +79,8 @@ Deno.serve(async (req: Request) => {
   }
 
   const corpo = await req.json().catch(() => null);
-  const chave = lerChaveAcesso(corpo);
+  const acao = lerAcao(corpo);
+  const chave = acao === "boleto" ? lerChaveAcesso(corpo) : null;
 
   // Limite por hora, contando todo pedido registrado (inclusive os recusados).
   const desde = new Date(Date.now() - 3600_000).toISOString();
@@ -79,8 +90,26 @@ Deno.serve(async (req: Request) => {
     .gte("criado_em", desde);
   if (errCont) return json({ error: "Falha ao conferir o limite" }, 500);
   if ((count ?? 0) >= LIMITE_POR_HORA) {
-    await registrar({ resultado: "limite", chave_acesso: chave });
+    await registrar({ acao: acao ?? "boleto", resultado: "limite", chave_acesso: chave });
     return json({ error: `Limite de ${LIMITE_POR_HORA} pedidos por hora atingido` }, 429);
+  }
+
+  if (acao === null) {
+    await registrar({ resultado: "chave_invalida", detalhe: "acao desconhecida" });
+    return json({ error: "acao deve ser \"boleto\" (com a chave_acesso) ou \"fila\"" }, 400);
+  }
+
+  // v2 — NFSE-1.21: a fila das notas prontas para lançar (só leitura; sem PDF).
+  if (acao === "fila") {
+    const { data: fila, error: errFila } = await supabase.rpc("nfse_fila_lancamento");
+    if (errFila || !fila) {
+      await registrar({ acao: "fila", resultado: "erro", detalhe: `fila: ${errFila?.message ?? "vazia"}`.slice(0, 500) });
+      return json({ error: "Falha ao montar a fila de notas" }, 500);
+    }
+    const notas = Array.isArray((fila as Record<string, unknown>).notas) ? (fila as { notas: unknown[] }).notas : [];
+    const errRegFila = await registrar({ acao: "fila", resultado: "entregue", detalhe: `${notas.length} nota(s) na fila` });
+    if (errRegFila) return json({ error: "Falha ao registrar o pedido; nada foi entregue" }, 500);
+    return json({ ok: true, versao: VERSAO, ...(fila as Record<string, unknown>) });
   }
 
   if (!chave) {

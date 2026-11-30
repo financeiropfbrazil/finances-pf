@@ -1,4 +1,4 @@
-// Lógica pura da Edge entregar-boleto-nfse (testável sem rede): ver index.ts e PLANO-NFSE.md, NFSE-1.20.
+// Lógica pura da Edge entregar-boleto-nfse (testável sem rede): ver index.ts e PLANO-NFSE.md, NFSE-1.20 e NFSE-1.21.
 
 /** Única pasta de onde a porta entrega arquivo (a dos boletos da etapa 5 das Notas de Serviço). */
 export const BUCKET_BOLETO = "nfse-boleto-pdf";
@@ -33,4 +33,15 @@ export function pareceePdf(bytes: Uint8Array): boolean {
 
 export function hex(buffer: ArrayBuffer): string {
   return Array.from(new Uint8Array(buffer)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * O que o Klaus pediu (NFSE-1.21): "boleto" (padrão, com a chave de acesso) ou "fila" (as notas prontas para lançar).
+ * Qualquer outro valor de `acao` = null (pedido recusado).
+ */
+export function lerAcao(corpo: unknown): "boleto" | "fila" | null {
+  if (!corpo || typeof corpo !== "object") return "boleto";
+  const v = (corpo as Record<string, unknown>).acao;
+  if (v === undefined || v === null || v === "boleto") return "boleto";
+  return v === "fila" ? "fila" : null;
 }

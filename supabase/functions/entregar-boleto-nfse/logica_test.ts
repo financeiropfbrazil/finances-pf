@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { chaveConfere, lerChaveAcesso, pareceePdf } from "./logica.ts";
+import { chaveConfere, lerAcao, lerChaveAcesso, pareceePdf } from "./logica.ts";
 
 const CHAVE = "35498051260003548000117000000000921226116573472024"; // ARPROM 9212
 
@@ -27,4 +27,14 @@ Deno.test("só PDF", () => {
   assertEquals(pareceePdf(new TextEncoder().encode("%PDF-1.7 ...")), true);
   assertEquals(pareceePdf(new TextEncoder().encode("<html>")), false);
   assertEquals(pareceePdf(new Uint8Array()), false);
+});
+
+Deno.test("ação: boleto (padrão) ou fila; o resto é recusado", () => {
+  assertEquals(lerAcao({ chave_acesso: CHAVE }), "boleto");
+  assertEquals(lerAcao({ acao: "boleto", chave_acesso: CHAVE }), "boleto");
+  assertEquals(lerAcao({ acao: "fila" }), "fila");
+  assertEquals(lerAcao({ acao: "FILA" }), null);
+  assertEquals(lerAcao({ acao: "listar_tudo" }), null);
+  assertEquals(lerAcao({ acao: 1 }), null);
+  assertEquals(lerAcao(null), "boleto");
 });
