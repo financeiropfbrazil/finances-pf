@@ -1,5 +1,11 @@
 // =====================================================================
-// Edge Function: sync-parcelas-pagar-cron   (RASTREIO · Suprimentos)  v9
+// Edge Function: sync-parcelas-pagar-cron   (RASTREIO · Suprimentos)  v10
+// v10 (30/11/2026, NFSE-1.19-B1): (1) MovEstq/Load de chave excluída responde 200 com
+//   corpo nulo, não 404: confirmado pela lista do Alvo filtrada pela chave (vazia), vira
+//   rastreio_nf.status 'nao_encontrada' em vez de falha/estacionado. (2) B2 lia a fila
+//   com os nulos primeiro e deixava NFs com título sem leitura havia dias: nullsFirst
+//   false e limite 2000 para a fila sem título. Releitura das linhas 'ok' suspeitas é
+//   feita pelo SQL (rastreio_nf_marcar_releitura → status 'recarregar').
 // v9 (15/10/2026, LR-PAG F2): item que o Alvo recusa (código ≠ 404/412) não
 //   volta mais a cada 3 min. Cada falha grava em rastreio_tentativa e espera
 //   15 min, 1 h, 6 h e 24 h; na 5ª o item fica estacionado (delete da linha
@@ -63,7 +69,7 @@
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 
 // Carimbo gravado em sync_runs.observacao: prova qual versão rodou (deploy fantasma já aconteceu).
-const VERSAO = "v9-2026-10-15";
+const VERSAO = "v10-2026-11-30";
 const JOB_NAME = "sync-parcelas-pagar";
 const JOB_TYPE = "parcelas_pagar";
 const FILIAL = "1.01";
@@ -644,11 +650,13 @@ async function passoB2(
   ctl: ControleTentativas,
 ): Promise<void> {
   // 1º: NFs achadas pela busca por pedido (passo P; ultimo_vencimento nulo).
+  // v10: limite 2000 (eram 400) — a fila tem centenas de itens estacionados, que só são
+  // descartados depois da consulta; com 400 os livres podiam ficar de fora.
   const { data: doPedido, error: errPed } = await supabase
     .from("v_rastreio_nf_pendentes")
     .select("chave_movestq")
     .is("ultimo_vencimento", null)
-    .limit(400);
+    .limit(2000);
   if (errPed) res.detalhes.push({ etapa: "b2_do_pedido", erro: errPed.message });
 
   // 2º: NFs de fornecedores com pedido ainda sem NF ligada.
@@ -659,10 +667,13 @@ async function passoB2(
     .limit(400);
   if (errPrio) res.detalhes.push({ etapa: "b2_prioridade", erro: errPrio.message });
 
+  // v10: nullsFirst false — em ordem decrescente o Postgres põe os nulos (fila sem título)
+  // primeiro; com 564 deles, as NFs COM título nunca entravam nas 400 (60 esperavam havia
+  // mais de 1 dia em 30/11/2026, a mais antiga desde 23/11).
   const { data: pend, error } = await supabase
     .from("v_rastreio_nf_pendentes")
     .select("chave_movestq")
-    .order("ultimo_vencimento", { ascending: false })
+    .order("ultimo_vencimento", { ascending: false, nullsFirst: false })
     .limit(400);
 
   if (error) {
@@ -692,12 +703,35 @@ async function passoB2(
     const agora = new Date().toISOString();
 
     if (!mov || Number(mov?.Chave) !== chave) {
-      if (r.status === 404 || r.status === 412) {
-        // NF excluída no Alvo: registra para não tentar de novo.
-        await supabase.from("rastreio_nf").upsert(
+      let excluida = r.status === 404 || r.status === 412;
+      // v10: chave inexistente no Alvo responde HTTP 200 com corpo NULO (não 404) — provado em
+      // 30/11/2026 com a 22637 (NFS-e 40 da Alfacont, excluída). Antes isso virava "falha" e o item
+      // estacionava. Só conta como excluída se a LISTA do Alvo, filtrada pela chave, vier vazia.
+      if (!excluida && r.ok && (mov === null || mov === undefined)) {
+        const conf = await callPassthrough(
+          erpUrl,
+          secret,
+          "movEstq/GetListForComponents",
+          "POST",
+          payloadMovEstqLista(`( CodigoEmpresaFilial == '${FILIAL}' && Chave == ${chave} )`),
+        );
+        const lista = conf.ok ? extrairLista(conf.data) : null;
+        excluida = lista !== null && lista.length === 0;
+      }
+      if (excluida) {
+        // NF excluída no Alvo: registra para não tentar de novo. Só status e hora — o resto da
+        // linha (número, fornecedor, datas da última leitura) fica como histórico; o Rastreio
+        // (mv_rastreio_compras, nf_excluida) já ignora os vínculos de NF 'nao_encontrada'.
+        const { error: errExc } = await supabase.from("rastreio_nf").upsert(
           { codigo_empresa_filial: FILIAL, chave_movestq: chave, status: "nao_encontrada", carregado_em: agora },
           { onConflict: "codigo_empresa_filial,chave_movestq" },
         );
+        if (errExc) {
+          res.nf_falha++;
+          if (falhas.length < 20) falhas.push(`${chave}: marcar excluída ${errExc.message}`);
+          await registrarFalha(ctl, "B2", String(chave), `marcar excluída ${errExc.message}`);
+          return;
+        }
         res.nf_nao_encontradas++;
         await registrarSucesso(ctl, "B2", String(chave));
       } else {
