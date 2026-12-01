@@ -61,3 +61,23 @@ Cerca de 1,3 s por consulta no gateway, nenhum consumo indevido. **Consequência
 chave serve para notas de até ~90 dias — o que basta para conferir cada nota alguns dias depois da emissão. Para nota
 mais velha, o serviço certo é a consulta de protocolo da SEFAZ do estado emissor (`NfeConsultaProtocolo`: situação 100
 autorizada / 101 cancelada, com o evento, sem baixar a nota), que o erp-proxy ainda não tem (um endereço por estado).
+
+## Busca de uma NF-e de fornecedor sabidamente cancelada (01/12/2026, sem consulta nova à SEFAZ)
+
+Pedido do Pedro: achar no Hub uma NF-e **de fornecedor** (a P&F destinatária, o caso que interessa e o que a consulta
+da distribuição atende) que já se saiba cancelada, para ver a resposta 653. Resultado: **o Hub não tem nenhuma.**
+
+- `compras_nfe` (1.156 notas): `situacao = 'normal'` em todas; a Riosoft manda só o XML autorizado (`nfeProc`), nunca o
+  evento de cancelamento. As 25 notas com "cancel"/"110111" no XML são falso positivo (texto "Prazo para cancelamento"
+  da Allatra, ou os dígitos dentro da chave).
+- Sinal indireto 1, **lançada no Alvo e depois excluída sem relançamento** (título com `ausente_no_alvo_em`, MovEstq
+  `nao_encontrada` no rastreio, hoje fora do Alvo), nos últimos 85 dias: só a 50081 Multi Mega Mix, que a SEFAZ já
+  disse válida (138). As outras 20 exclusões foram relançadas (troca de MovEstq).
+- Sinal indireto 2, **par com mesmo valor** (fornecedor reemitindo), uma lançada e outra não: 4160 Sterilex e 50081
+  Multi Mega Mix — as duas válidas (138, `nfeProc` completo).
+- A fila `compras_nfe_fila_chaves` está vazia.
+
+Por que é raro: a NF-e só pode ser cancelada, em regra, até 24 h depois da autorização, e a Riosoft entrega a nota no
+Hub no dia seguinte — a cancelada costuma morrer antes de chegar. Na NFS-e o município aceita cancelamento muito
+depois (os casos reais Orienteme 14246 e Axis 1372 estavam lançados e em aberto). Para ver um 653 de verdade: uma nota
+que o fiscal saiba cancelada pelo fornecedor (telefonema, e-mail, o portal do Arqimport), dos últimos 90 dias.
