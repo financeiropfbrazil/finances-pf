@@ -1,8 +1,8 @@
 // deno test supabase/functions/exportar-notas-recebidas-balancete/logica.test.ts
 import { assert, assertEquals, assertNotEquals } from "jsr:@std/assert@1.0.8";
 import {
-  chaveConfere, impressao, intervaloMes, lerPedido, linhaImpressao, montarNfe, montarNfse, paginacao, pedidosPorNota,
-  resumoMeses, ultimosMeses, CAMPOS_IMPRESSAO_NFE,
+  chaveConfere, comSituacaoAlvo, impressao, intervaloMes, lerPedido, linhaImpressao, montarNfe, montarNfse, paginacao,
+  pedidosPorNota, resumoMeses, situacaoPorNota, ultimoDiaMes, ultimosMeses, CAMPOS_IMPRESSAO_NFE, type SituacaoAlvoNfe,
 } from "./logica.ts";
 
 const HOJE = "2026-11-23";
@@ -99,4 +99,42 @@ Deno.test("NFS-e viaja com o XML e os dois eixos separados: no fisco e no Alvo",
 Deno.test("paginação", () => {
   assertEquals(paginacao(41, 3, 20), { total: 41, pagina: 3, por_pagina: 20, paginas: 3 });
   assertEquals(paginacao(0, 1, 20).paginas, 1);
+});
+
+// ---- NFE-21-A: situação no Alvo das NF-e ----
+const ALVO: SituacaoAlvoNfe = {
+  nfe_id: "n1", situacao: "lancada", fonte: "Alvo (chave de acesso)", chave_movestq: 22466, data_entrada: "2026-11-23",
+  faturavel: true, espelho_desde: "2025-10-01",
+};
+
+Deno.test("último dia do mês (fevereiro, bissexto, dezembro)", () => {
+  assertEquals(ultimoDiaMes("2026-11"), "2026-11-30");
+  assertEquals(ultimoDiaMes("2026-02"), "2026-02-28");
+  assertEquals(ultimoDiaMes("2028-02"), "2028-02-29");
+  assertEquals(ultimoDiaMes("2026-12"), "2026-12-31");
+});
+
+Deno.test("NF-e viaja com a situação no Alvo (a coluna da tela) e o aviso do status_lancamento", () => {
+  const n = montarNfe({ id: "n1", chave_acesso: "35", status_lancamento: "pendente" }, [], ALVO);
+  assertEquals(n.no_alvo, {
+    situacao: "lancada", fonte: "Alvo (chave de acesso)", chave_movestq: 22466, data_entrada: "2026-11-23",
+    tem_venda: true, espelho_desde: "2025-10-01",
+  });
+  assert(n.no_hub.status_lancamento_quer_dizer.includes("NÃO é a situação no Alvo"));
+  assertEquals(montarNfe({ chave_acesso: "35" }, []).no_alvo, null);
+});
+
+Deno.test("impressão da NF-e muda quando a nota é lançada no Alvo (o Balancete busca o mês de novo)", async () => {
+  const linha = { id: "n1", chave_acesso: "35", updated_at: "t1", status_lancamento: "pendente" };
+  const antes = linhaImpressao(comSituacaoAlvo(linha, { ...ALVO, situacao: "nao_encontrada", fonte: null, chave_movestq: null, data_entrada: null }), CAMPOS_IMPRESSAO_NFE, []);
+  const depois = linhaImpressao(comSituacaoAlvo(linha, ALVO), CAMPOS_IMPRESSAO_NFE, []);
+  assertNotEquals(await impressao([antes]), await impressao([depois]));
+  // sem situação (não deveria acontecer: a Edge recusa) os campos vão nulos, sem quebrar
+  assertEquals(comSituacaoAlvo(linha, undefined).alvo_situacao, null);
+});
+
+Deno.test("situação por nota: indexada pelo id da NF-e", () => {
+  const m = situacaoPorNota([ALVO, { ...ALVO, nfe_id: "n2", situacao: "sem_como_saber" }]);
+  assertEquals(m.get("n2")?.situacao, "sem_como_saber");
+  assertEquals(m.size, 2);
 });
