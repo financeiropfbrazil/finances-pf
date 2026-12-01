@@ -47,3 +47,17 @@ mas basta **conferir cada nota uma ou duas vezes, alguns dias depois da emissão
 Decisão do Pedro entre 1 e 2 (as duas podem andar juntas: perguntar à Riosoft não custa). Para a 1: autorização do uso
 estreito do certificado → pergunta à Riosoft → teste com 1 chave → desenho (tabela, rota "só situação" no erp-proxy
 colada pelo Pedro, cron, tela, vigia).
+
+## Testes de 01/12/2026 (autorizados pelo Pedro)
+
+| NF-e | Resposta da SEFAZ | Leitura |
+|---|---|---|
+| 12118 Valéria Machado (nov) | 138 "Documento localizado", `nfeProc` completo | válida |
+| 4160 Sterilex (28/09, R$ 2.016,47) | 138 | válida — nunca lançada no Alvo, enquanto a 4184 (30/09, mesmo valor) foi |
+| 7210 DIP (23/07) | **632** "Solicitação fora de prazo, a NF-e não está mais disponível para download" | a consulta por chave da distribuição só alcança ~90 dias |
+| 50081 Multi Mega Mix (10/11, R$ 31,39) | 138 | válida — nunca lançada |
+
+Cerca de 1,3 s por consulta no gateway, nenhum consumo indevido. **Consequência para o desenho:** a conferência por
+chave serve para notas de até ~90 dias — o que basta para conferir cada nota alguns dias depois da emissão. Para nota
+mais velha, o serviço certo é a consulta de protocolo da SEFAZ do estado emissor (`NfeConsultaProtocolo`: situação 100
+autorizada / 101 cancelada, com o evento, sem baixar a nota), que o erp-proxy ainda não tem (um endereço por estado).
