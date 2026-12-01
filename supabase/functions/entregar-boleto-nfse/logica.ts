@@ -1,4 +1,4 @@
-// Lógica pura da Edge entregar-boleto-nfse (testável sem rede): ver index.ts e PLANO-NFSE.md, NFSE-1.20 e NFSE-1.21.
+// Lógica pura da Edge entregar-boleto-nfse (testável sem rede): ver index.ts e PLANO-NFSE.md, NFSE-1.20, 1.21 e 1.22.
 
 /** Única pasta de onde a porta entrega arquivo (a dos boletos da etapa 5 das Notas de Serviço). */
 export const BUCKET_BOLETO = "nfse-boleto-pdf";
@@ -35,13 +35,31 @@ export function hex(buffer: ArrayBuffer): string {
   return Array.from(new Uint8Array(buffer)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+export type Acao = "boleto" | "fila" | "canceladas";
+
 /**
- * O que o Klaus pediu (NFSE-1.21): "boleto" (padrão, com a chave de acesso) ou "fila" (as notas prontas para lançar).
- * Qualquer outro valor de `acao` = null (pedido recusado).
+ * O que o Klaus pediu: "boleto" (padrão, com a chave de acesso), "fila" (NFSE-1.21: as notas prontas para lançar) ou
+ * "canceladas" (NFSE-1.22: as notas canceladas no fisco e lançadas no Alvo). Qualquer outro valor de `acao` = null
+ * (pedido recusado).
  */
-export function lerAcao(corpo: unknown): "boleto" | "fila" | null {
+export function lerAcao(corpo: unknown): Acao | null {
   if (!corpo || typeof corpo !== "object") return "boleto";
   const v = (corpo as Record<string, unknown>).acao;
   if (v === undefined || v === null || v === "boleto") return "boleto";
-  return v === "fila" ? "fila" : null;
+  return v === "fila" || v === "canceladas" ? v : null;
+}
+
+/** Situações no fisco em que a nota não vale mais (eventos do ADN). */
+const SEM_VALOR_NO_FISCO = new Set(["cancelada", "substituida"]);
+
+/**
+ * NFSE-1.22: a resposta de nfse_vigia_cancelada(chave) diz que a nota está cancelada ou substituída no fisco?
+ * Devolve a nota nesse caso (o boleto não é entregue); null se a nota vale ou não está no Hub.
+ */
+export function notaSemValor(resposta: unknown): Record<string, unknown> | null {
+  if (!resposta || typeof resposta !== "object") return null;
+  const nota = (resposta as Record<string, unknown>).nota;
+  if (!nota || typeof nota !== "object") return null;
+  const n = nota as Record<string, unknown>;
+  return n.encontrada === true && SEM_VALOR_NO_FISCO.has(String(n.situacao_fisco)) ? n : null;
 }

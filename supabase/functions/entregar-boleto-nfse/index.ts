@@ -1,8 +1,12 @@
 // =====================================================================
-// Edge Function: entregar-boleto-nfse   (NOTAS DE SERVIÇO · porta do boleto do Klaus)   v2
+// Edge Function: entregar-boleto-nfse   (NOTAS DE SERVIÇO · porta do boleto do Klaus)   v3
 // PLANO-NFSE.md — NFSE-1.20. OK do Pedro em 30/11/2026 ("sim, prepare a porta" / "sim, pode seguir com a porta").
 // v2 — NFSE-1.21 (30/11/2026, "sim, mas não pode ser na mesma porta?"): a mesma porta responde também a FILA das
 // notas prontas para lançar ({ "acao": "fila" }), pela função public.nfse_fila_lancamento() (só leitura).
+// v3 — NFSE-1.22 (01/12/2026, "Perfeita a função de verificar as notas canceladas. Eu quero sim" / "Apenas indicar a
+// nota cancelada"): { "acao": "canceladas" } devolve as NFS-e canceladas ou substituídas no fisco (ADN) e lançadas no
+// Alvo, pela função public.nfse_vigia_cancelada() (só leitura; o Klaus só avisa). E o boleto de nota cancelada ou
+// substituída no fisco NÃO é entregue (409): a nota não deve ser lançada.
 // =====================================================================
 // Por quê: a regra do lançamento de NFS-e no Alvo exige o boleto anexado no Hub (etapa 5) e o anexa também no Alvo.
 // O Klaus (agente no servidor da P&F) não entra no Hub; esta é a única porta, e entrega SÓ isto: o PDF do boleto
@@ -17,6 +21,7 @@
 //     200 → { ok, chave_acesso, versao, boletos: [{ anexo_id, nome_original, tamanho_bytes, enviado_em, sha256,
 //            pdf_base64 }] }   (os boletos ativos da nota — normalmente 1; até 5 se houver um por parcela)
 //     404 → nenhum boleto anexado (ou todos substituídos/removidos)
+//     409 → (v3) a nota está cancelada ou substituída no fisco: { ok: false, nota_fisco: {...} }; boleto não entregue
 //     400 → chave inválida · 401 → segredo errado · 429 → mais de 30 pedidos na última hora
 //   { "acao": "fila" }
 //     200 → { ok, versao, gerado_em, lancamentos_lidos_em, titulos_lidos_em, notas: [{ chave_acesso, numero,
@@ -24,6 +29,14 @@
 //            situacao_fisco, boleto: { anexado_em, qtd }, pedidos: [...], pedido_sugerido,
 //            situacao: pronta | pedido_nao_aprovado | pedido_a_definir | sem_pedido }] }
 //     ("não lançada" = o que o Hub sabia na última leitura do Alvo: o Klaus confere no Alvo antes de lançar.)
+//   { "acao": "canceladas" }   (v3)
+//     200 → { ok, versao, gerado_em, adn_lido_em, lancamentos_lidos_em, titulos_lidos_em, fonte, resumo: { total,
+//            cancelada_e_lancada, provavel_alarme_falso, em_aberto }, notas: [{ chave_acesso, numero, prestador_nome,
+//            prestador_doc, data_emissao, valor_servico, valor_liquido, situacao_fisco, cancelada_em, motivo,
+//            classificacao: cancelada_e_lancada | provavel_alarme_falso, mesmo_numero_valida: [...],
+//            alvo: { situacao, vinculo, numero, chave_movestq, chave_docfin, especies, data_entrada, valor, parcelas,
+//            pagamento, pedido }, lancada_depois_do_cancelamento, valor_confere, chave_substituta, substituta,
+//            outras_notas_do_prestador: [...] }] }
 // Pedido sem o segredo certo não é registrado (não deixa qualquer um escrever no Hub). Sem registro, não entrega.
 // SECRETS: KLAUS_BOLETO_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
 // Deploy: verify_jwt = false (auth real = x-api-key), no config.toml.
@@ -33,15 +46,16 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 import {
-  BUCKET_BOLETO, LIMITE_BYTES_TOTAL, LIMITE_POR_HORA, chaveConfere, hex, lerAcao, lerChaveAcesso, pareceePdf,
+  type Acao, BUCKET_BOLETO, LIMITE_BYTES_TOTAL, LIMITE_POR_HORA, chaveConfere, hex, lerAcao, lerChaveAcesso,
+  notaSemValor, pareceePdf,
 } from "./logica.ts";
 
-const VERSAO = "v2-2026-11-30";
+const VERSAO = "v3-2026-12-01";
 const JOB_NAME = "entregar-boleto-nfse";
 
 type Registro = {
-  acao?: "boleto" | "fila";
-  resultado: "entregue" | "sem_boleto" | "chave_invalida" | "limite" | "erro";
+  acao?: Acao;
+  resultado: "entregue" | "sem_boleto" | "chave_invalida" | "limite" | "erro" | "nota_cancelada";
   chave_acesso?: string | null;
   qtd_boletos?: number;
   bytes?: number;
@@ -96,7 +110,7 @@ Deno.serve(async (req: Request) => {
 
   if (acao === null) {
     await registrar({ resultado: "chave_invalida", detalhe: "acao desconhecida" });
-    return json({ error: "acao deve ser \"boleto\" (com a chave_acesso) ou \"fila\"" }, 400);
+    return json({ error: "acao deve ser \"boleto\" (com a chave_acesso), \"fila\" ou \"canceladas\"" }, 400);
   }
 
   // v2 — NFSE-1.21: a fila das notas prontas para lançar (só leitura; sem PDF).
@@ -112,10 +126,45 @@ Deno.serve(async (req: Request) => {
     return json({ ok: true, versao: VERSAO, ...(fila as Record<string, unknown>) });
   }
 
+  // v3 — NFSE-1.22: as notas canceladas ou substituídas no fisco e lançadas no Alvo (só leitura; sem PDF).
+  if (acao === "canceladas") {
+    const { data: vigia, error: errVig } = await supabase.rpc("nfse_vigia_cancelada");
+    if (errVig || !vigia) {
+      await registrar({ acao: "canceladas", resultado: "erro", detalhe: `canceladas: ${errVig?.message ?? "vazia"}`.slice(0, 500) });
+      return json({ error: "Falha ao montar a lista de notas canceladas" }, 500);
+    }
+    const resumo = (vigia as Record<string, unknown>).resumo as Record<string, unknown> | undefined;
+    const errRegVig = await registrar({
+      acao: "canceladas",
+      resultado: "entregue",
+      detalhe: `${resumo?.total ?? "?"} nota(s); ${resumo?.cancelada_e_lancada ?? "?"} cancelada(s) e lançada(s)`,
+    });
+    if (errRegVig) return json({ error: "Falha ao registrar o pedido; nada foi entregue" }, 500);
+    return json({ ok: true, versao: VERSAO, ...(vigia as Record<string, unknown>) });
+  }
+
   if (!chave) {
     const v = (corpo as Record<string, unknown> | null)?.chave_acesso;
     await registrar({ resultado: "chave_invalida", chave_acesso: typeof v === "string" ? v.slice(0, 60) : null });
     return json({ error: "chave_acesso deve ter exatamente 50 dígitos" }, 400);
+  }
+
+  // v3 — NFSE-1.22: nota cancelada ou substituída no fisco não deve ser lançada; o boleto dela não sai. Se não der para
+  // conferir, também não sai (a conferência é a trava antes do lançamento).
+  const { data: fisco, error: errFisco } = await supabase.rpc("nfse_vigia_cancelada", { p_chave: chave });
+  if (errFisco || !fisco) {
+    await registrar({ resultado: "erro", chave_acesso: chave, detalhe: `fisco: ${errFisco?.message ?? "vazio"}`.slice(0, 500) });
+    return json({ error: "Falha ao conferir a situação da nota no fisco; nada foi entregue" }, 500);
+  }
+  const semValor = notaSemValor(fisco);
+  if (semValor) {
+    await registrar({ resultado: "nota_cancelada", chave_acesso: chave, detalhe: `${semValor.situacao_fisco} em ${semValor.cancelada_em}`.slice(0, 500) });
+    return json({
+      ok: false,
+      chave_acesso: chave,
+      error: `A nota está ${semValor.situacao_fisco} no fisco: não lance. O boleto não foi entregue.`,
+      nota_fisco: semValor,
+    }, 409);
   }
 
   const { data: anexos, error: errAnx } = await supabase
@@ -170,5 +219,11 @@ Deno.serve(async (req: Request) => {
   });
   if (errReg) return json({ error: "Falha ao registrar a entrega; nada foi entregue" }, 500);
 
-  return json({ ok: true, chave_acesso: chave, versao: VERSAO, boletos });
+  const notaFisco = (fisco as Record<string, unknown>).nota as Record<string, unknown> | undefined;
+  return json({
+    ok: true, chave_acesso: chave, versao: VERSAO,
+    situacao_fisco: notaFisco?.encontrada ? notaFisco.situacao_fisco : "nao_encontrada_no_hub",
+    adn_lido_em: (fisco as Record<string, unknown>).adn_lido_em,
+    boletos,
+  });
 });
