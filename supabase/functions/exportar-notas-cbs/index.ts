@@ -1,6 +1,9 @@
 // =====================================================================
-// Edge Function: exportar-notas-cbs   (VENDAS · janela de leitura)   v1
+// Edge Function: exportar-notas-cbs   (VENDAS · janela de leitura)   v2
 // PLANO-VENDAS.md §21 — VND-10. Ordem do Pedro em 12/11/2026.
+// v2 (VND-10-B, aprovada pelo Pedro em 02/12/2026): cada NFS-e leva "nacional", como ela está no
+// ambiente nacional (espelho nfse_adn_doc): se existe, número, IBS/CBS do XML e cancelamento.
+// Só leitura; nenhuma mudança de banco. Se a leitura do espelho falhar, as notas saem sem "nacional".
 // =====================================================================
 // Janela SÓ DE LEITURA para o Cockpit CBS (projeto Supabase cbs-api) buscar
 // as notas de saída do espelho (nf_saida) e conferir com a apuração da CBS
@@ -19,9 +22,10 @@
 // =====================================================================
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { chaveConfere, lerPedido } from "./logica.ts";
+import { chaveConfere, indiceNacional, lerPedido, noNacional } from "./logica.ts";
+import type { DocNacional, EventoNacional } from "./logica.ts";
 
-const VERSAO = "v1-2026-11-12";
+const VERSAO = "v2-2026-12-02"; // v2: NFS-e no ambiente nacional (VND-10-B)
 const JOB_NAME = "exportar-notas-cbs";
 
 // Brasília sem horário de verão (desde 2019): UTC−3 fixo.
@@ -77,7 +81,36 @@ Deno.serve(async (req: Request) => {
     await registrar(null, null, error.message);
     return json({ error: `cbs_exportar_notas_saida: ${error.message}` }, 500);
   }
-  const r = data as { total: number; notas: unknown[] };
-  await registrar(r.notas.length, r.total, null);
-  return json({ ...r, versao: VERSAO });
+  const r = data as { total: number; notas: Record<string, unknown>[] };
+
+  // VND-10-B: a NFS-e como está no ambiente nacional (ligada pelo número da DPS).
+  let nacionalErro: string | null = null;
+  if (r.notas.some((n) => n.modelo === "NFS-e")) {
+    const [docs, eventos, ultima] = await Promise.all([
+      supabase
+        .from("nfse_adn_doc")
+        .select("chave_acesso, numero, data_emissao, valor_servico, xml, lido_em")
+        .eq("tipo_documento", "NFSE")
+        .eq("papel_pf", "prestador"),
+      supabase
+        .from("nfse_adn_doc")
+        .select("chave_acesso, tipo_evento")
+        .eq("tipo_documento", "EVENTO")
+        .in("tipo_evento", ["CANCELAMENTO", "CANCELAMENTO_POR_SUBSTITUICAO"]),
+      supabase.from("nfse_adn_doc").select("lido_em").order("lido_em", { ascending: false }).limit(1),
+    ]);
+    nacionalErro = docs.error?.message ?? eventos.error?.message ?? ultima.error?.message ?? null;
+    if (!nacionalErro) {
+      const indice = indiceNacional((docs.data ?? []) as DocNacional[], (eventos.data ?? []) as EventoNacional[]);
+      const leitura = (ultima.data?.[0]?.lido_em as string | undefined) ?? null;
+      for (const n of r.notas) {
+        if (n.modelo === "NFS-e" && typeof n.numero === "number") n.nacional = noNacional(n.numero, indice, leitura);
+      }
+    } else {
+      console.error(`[exportar-notas-cbs] espelho do nacional: ${nacionalErro}`);
+    }
+  }
+
+  await registrar(r.notas.length, r.total, nacionalErro ? `nacional: ${nacionalErro}` : null);
+  return json({ ...r, ...(nacionalErro ? { nacional_erro: nacionalErro } : {}), versao: VERSAO });
 });
