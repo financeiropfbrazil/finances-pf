@@ -1,0 +1,229 @@
+# PLANO-CONTRATOS — espelho dos Contratos do Alvo (módulo CT) no Hub
+
+Aberto em 04/12/2026, a partir da conversa de descoberta com o Pedro. Projeto Supabase `hbtggrbauguukewiknew`.
+Molde: **PLANO-VENDAS** (lista do Alvo como índice + `Load` por registro → espelho no Hub → tela só por RPC com gate).
+Escrita no banco, no erp-proxy e em agendamento **só sob os prompts abaixo e com OK do Pedro**. Nenhum prompt CT-1+
+foi executado.
+
+## 0. Status dos prompts
+
+| ID | Tarefa | Onde | Status |
+|---|---|---|---|
+| CT-0 | Descoberta: endpoints, JSON, aprovação, financeiro, lista (só leitura) | Alvo (Lab/API) | **concluído 04/12/2026** (§3) |
+| CT-1 | Whitelist de leitura no `/alvo/passthrough`: `Contrato/GetListForComponents` + `Contrato/Load` | repo `erp-proxy` | pendente — aguarda OK |
+| CT-2 | Tabela do espelho + `sync_runs.job_type` + RLS (SQL aplicar / verificar / rollback) | banco | pendente — aguarda OK |
+| CT-3 | Edge `sync-contratos-cron` (lista + Load, guarda de âncora, ausência confirmada, kill-switch) — **sem** ligar agendamento | Supabase Edge | pendente |
+| CT-4 | Carga inicial (36 contratos) + conferência com a lista do Alvo e com o 017/060 campo a campo | banco | pendente |
+| CT-5 | Permissão `contratos.access`, papel **Gestor de Contratos**, RPCs `contratos_*` com gate; teste com usuário sem `is_admin` | banco | pendente |
+| CT-6 | Tela: grupo **Contratos** › **Lista de Contratos** + modal (§5) | finances-pf | pendente |
+| CT-7 | Agendamento do sync — **só com ordem expressa do Pedro** (crons desligados desde 06/10/2026) | banco | pendente |
+
+Regra herdada do CLAUDE.md: **não misturar repos numa mesma tarefa** — o CT-1 (erp-proxy) é tarefa à parte.
+
+## 1. Objetivo e escopo
+
+Dar ao Hub uma **Lista de Contratos** (só leitura) espelhando o módulo de Contratos do Alvo, com detalhe em modal.
+**Fora do escopo:** criar, alterar, aprovar ou excluir contrato pelo Hub; situação de pagamento das parcelas (fase 2);
+aviso de vigência encerrada (§7, a analisar).
+
+## 2. Decisões do Pedro (04/12/2026)
+
+1. Grupo próprio **Contratos** na sidebar, **logo abaixo de Suprimentos** (bloco "comprar": contrato de serviço é compra
+   de serviço). URL própria `/contratos/...`.
+2. Papel próprio **Gestor de Contratos**, permissão própria (RBAC) — não depende de `suprimentos_requisicoes`.
+3. Primeiro subitem: **Lista de Contratos** — tabela em ordem **decrescente pelo número do Alvo**, filtros com seletor
+   de data, clique abre **modal próprio** com o detalhe (§5).
+4. Filtro de período De/Até com seletor **"Filtrar por: Data do contrato (padrão) | Vigência"**. Vigência = contratos
+   **vigentes em algum momento do período** (sobreposição de intervalos), não "começou no período".
+5. Fonte dos dados: **espelho (cópia) no Hub**, lista e modal lidos da cópia, com "Lido do Alvo em …".
+6. Aviso de "vigência encerrada": **ainda não** — analisar com calma (§7).
+
+## 3. Achados do CT-0 (com evidência — tudo leitura, nada gravado)
+
+### 3.1 Endpoints (swagger do Alvo: `GET https://pef.it4you.inf.br/swagger/docs/V1`, 3,4 MB, 1.509 rotas)
+
+| Endpoint | Método | Assinatura / uso | Status |
+|---|---|---|---|
+| `Contrato/Load` | GET | `?codigoEmpresaFilial=1.01&numero=000000017&loadChild=All&loadOneToOne=All` — `numero` com **9 dígitos** | **PROVADO** |
+| `Contrato/GetListForComponents` | POST | envelope abaixo — **não está no swagger**, mas responde | **PROVADO** |
+| `Contrato/SavePartial?action=Insert` / `?action=Update` | POST | rota que a **tela** do Alvo usa para gravar (captura do Pedro, §3.6) — não está no swagger | só registro |
+| `Contrato/InserirAlterarContrato` | POST | rota de escrita do swagger — **não** é a que a tela usa | não testado |
+| 🔴 `Contrato/Delete` | **GET** | `?codigoEmpresaFilial=&numero=` — **exclui com GET** | **nunca** whitelistar; cuidado no Lab |
+| `Contrato/DeleteList`, `AlteraMontanteContrato`, `AdicionarEntidadeContrato`… | POST | escrita | nunca whitelistar |
+| `Contrato/GetAssinaturasContrato`, `ReceiveClicksignWebhook` | GET / POST | integração Clicksign (vazia nos contratos lidos) | não testado |
+| `OrdServ/GetContratos?codigoEntidade=` | GET | contratos por entidade | não testado |
+| `DocFin/Load` | GET | `?codigoEmpresaFilial=1.01&chave=31859&loadChild=All&loadOneToOne=All` | **PROVADO** |
+
+Envelope do `GetListForComponents` (molde do `alvoProdutoService` / `notaFiscal`):
+```json
+{"FormName":"contrato","ClassInput":"Contrato","ControllerForm":"contrato","TypeObject":"tabForm",
+ "Filter":"( CodigoEmpresaFilial == '1.01' )","Input":"gridTableContrato","IsGroupBy":false,
+ "Order":"Numero DESC","PageIndex":1,"PageSize":500,"Shortcut":"contrato","Type":"GridTable"}
+```
+
+### 3.2 `Contrato/Load`
+
+- **`loadParent` é ignorado.** Testado com `All` e com nomes explícitos (`EntidadeObject`, `TipoContratoObject`): os
+  objetos-pai nunca vêm. JSON completo = `loadChild=All&loadOneToOne=All`. Sem `loadChild`, as listas filhas não vêm.
+- 🔴 **Número inexistente → HTTP 200 com contrato EM BRANCO** (`"Numero":""`, datas = hoje, 282 chaves). Não é 412.
+  Âncora obrigatória: `Numero` presente, não-vazio e igual ao pedido (GUIA-OPERACIONAL §4.4, "200 não é sucesso").
+- 25 listas filhas possíveis; com valor nos contratos lidos: `ItemContratoChildList`, `ContratoClasseRecDespChildList`
+  (com `RateioContratoChildList`), `ParcPagContratoChildList`, `ContratoEntidadeChildList`, `VersaoContratoChildList`,
+  `ContratoHistStatusChildList`, `HistContratoChildList`, `VendContratoChildList`. One-to-one: `Contrato1Object`.
+
+### 3.3 Lista (`GetListForComponents`, 04/12/2026)
+
+- **36 contratos**, números **000000017 → 000000060**, ~10 s para a lista inteira (uma página de 500).
+- Lacunas: **37, 42, 43, 46, 53, 54, 56, 58**. O `Load` do 058 devolve contrato em branco ⇒ **excluído** no Alvo.
+- Todos `PAG`, tipo `001` (Prestação de Serviço), moeda `0000001` (BRL). Status: **30 Ativo, 4 Proposta, 1 Em Espera,
+  1 Cancelado**. `Data` de 04/08/2026 a 04/12/2026. 31 entidades distintas. `ValorAditivo` e `ValorReal` = 0 nos 36.
+- 60 campos por linha, **sem listas filhas e SEM** `Contrato1Object.Nome` (Descrição), `Observacao` (Objeto) e nome
+  da entidade ⇒ a lista sozinha não monta a tela; precisa do `Load` de cada contrato (motivo da decisão 5).
+
+### 3.4 Aprovação (lida do 000000017)
+
+Fluxo: **Proposta → Em Espera** (envio) → aprovações → **Ativo**. Reprovação em qualquer ponto volta a **Proposta**, com
+motivo, e o ciclo recomeça. Aprovadores vistos: FLAVIO.DIAS → HUGO.MAFFEI → FERNANDO.OLIVEIRA (na 1ª rodada o Hugo
+reprovou antes do Flávio aprovar — a ordem pode não ser rígida). As transições de aprovação/reprovação são gravadas
+pelo usuário de sistema `RIOSOFT`; **o nome do aprovador só existe no texto** do `HistContratoChildList`
+("Aprovação de Contrato - FLAVIO.DIAS"; "Usuário 1ª Reprovação: HUGO.MAFFEI … Motivo Reprovação: …").
+O valor gravado é **`Em Espera`** (E maiúsculo). Regra informada pelo Pedro: **só se altera contrato antes de aprovado**.
+
+🔴 **Campos que parecem de aprovação e NÃO servem** (mesma família de armadilha "livro × espelho" do CLAUDE.md):
+
+| Campo | Por que não serve |
+|---|---|
+| `DataAprovacao` | **null num contrato aprovado** (o campo "Aprovação" da tela também fica vazio) |
+| `ContratoUserFieldsObject.UserProximoAprovador` | não é limpo após a última aprovação (017 Ativo mostra FERNANDO.OLIVEIRA) — só vale com status `Em Espera` |
+| `VersaoContratoChildList[].Status` | "Proposta" num contrato Ativo |
+| `ItemContratoChildList[].Status` | troca sozinho (Insert gravou "Ativo", o Update da tela voltou para "Proposta") |
+| `ContratoHistStatusChildList` `DataInicial`/`DataFinal`/`QuantidadeDias` | incoerentes (final antes do inicial, dias = -35) — usar só `Status`, `DataHoraStatus`, `CodigoUsuario` |
+
+Serve: `Status` do cabeçalho (fato), `ContratoHistStatusChildList` (quem/quando), `HistContratoChildList` (texto).
+
+### 3.5 Financeiro: parcela → DocFin (lido do 000000017)
+
+- 12 parcelas → 12 DocFin, chaves **31859–31870**, espécie **`CT`**, número **`000000017-1` … `-12`**, classe e rateio
+  herdados do contrato (16.01; 10% / 90%).
+- Vínculo nos dois sentidos: `ParcPagContrato.ChaveDocFin` ↔ `DocFin.NumeroContrato` + `SequenciaParcPagContrato`
+  (+ `StatusContrato`).
+- Todos **`Projecao: "Sim"`** ⇒ fora do módulo Despesas por construção (filtro `Projecao='Não'`, PLANO-DESPESAS).
+- 🔴 Situação **`02.001`** — código **novo** (o CLAUDE.md só conhece `01.001` e `01.002`). Tratar conservadoramente.
+- Gerados em **10/09/2026 17:22–17:23** por `RIOSOFT` ("Integração do contrato nº …"), quatro semanas **depois** da
+  aprovação final (12/08) e depois do vencimento da parcela 1 (02/09). O Pedro confirma que vêm das parcelas do módulo
+  CT; o gatilho da data ainda é desconhecido.
+- Nenhum pago: `ValorPago` 0 nos 12 (inclusive set/out/nov vencidas). No contrato, `ValorExecutado`/`ValorReal` = 0.
+- ⚠ `ParcPagContrato.ValorSaldo` **não é o saldo da parcela**: é o saldo corrido do contrato antes dela
+  (135.000, 123.750, …).
+
+### 3.6 Escrita pela tela (captura do Pedro, contrato de teste 000000060, 04/12/2026) — só registro
+
+- Insert: `Numero: ""` + `GeracaoCodigoAtiva: true` ⇒ o Alvo numera. Placeholders **mistos** nas filhas: `-1` em
+  `ContratoClasseRecDesp`/`Rateio`, `""` em `ContratoEntidade`, `"1.01"` + `""` no item. Copiar, não normalizar.
+- Update é **merge**: filha enviada só com a chave preserva a linha; filha com `NumeroContrato: ""` é linha nova.
+- 🔴 **`null` enviado no Update é gravado**: `FormaAjuste` era "Fixa" após o Insert; a tela mandou `null` no Update e o
+  `Load` mostra `null`. No Insert, o `null` virou o padrão.
+- `CodigoUsuario` grava o usuário logado (escrita futura pelo Hub gravaria o usuário do token de integração).
+- O 000000060 continua no Alvo como **Proposta** (R$ 10.000, entidade 0000003). Apagar **pela tela do Alvo**.
+
+### 3.7 De-para tela do Alvo → JSON
+
+| Tela | JSON |
+|---|---|
+| Descrição | `Contrato1Object.Nome` |
+| Objeto | `Observacao` |
+| Aprovação | `DataAprovacao` (vazio mesmo aprovado) |
+| Status | `Status` |
+| Arquivo do contrato | `Contrato1Object.ArquivosContrato` (caminho no Alvo; rota de download não descoberta) |
+
+## 4. Desenho (RASCUNHO — nada aplicado; revisar no CT-2 lendo o schema antes)
+
+### 4.1 Rotina (CT-3), molde `sync-nf-saida-cron`
+
+- Acesso ao Alvo pelo erp-proxy `/alvo/passthrough` com `X-System-Secret` (whitelist do CT-1).
+- Passo 1: `GetListForComponents` (índice). Passo 2: `Load` de cada contrato (36 × ~2 s).
+- Guarda de âncora no `Load` (§3.2). Resposta em branco ou fora do padrão **não sobrescreve** a cópia.
+- Contrato que sai da lista: só marca `ausente_desde` depois de confirmar com `Load` em branco (lição dos 7 pedidos
+  vivos marcados como excluídos no módulo de Suprimentos). Na tela: "Excluído no Alvo", nunca sumiço silencioso.
+- `sync_runs`: **ler a constraint `sync_runs_job_type_check` antes** (lição do VND-4) e incluir o tipo novo.
+- Kill-switch em `sync_settings`. Agendamento só no CT-7.
+
+### 4.2 Tabela (CT-2)
+
+Uma tabela de cabeçalho com colunas filtráveis + o `Load` completo em `jsonb` (filhas lidas do `jsonb` pela RPC de
+detalhe). Colunas candidatas: empresa/filial + número (chave), status, data do contrato, entidade, descrição
+(`Contrato1Object.Nome`), valores inicial/aditivo/atual, início/fim/prorrogação da vigência, PAG/REC, tipo, moeda,
+`payload_alvo`, lido_em, ausente_desde. Leitura direta **só admin** (RLS); usuários leem pelas RPCs.
+
+### 4.3 Permissão, papel e RPCs (CT-5), molde `sql/VND-7-vendas-tela.sql`
+
+- `hub_permissions`: `contratos.access` (módulo `contratos`). `hub_roles`: papel **Gestor de Contratos**.
+- RPCs `SECURITY DEFINER`, gate `_is_admin() or user_has_permission(auth.uid(), 'contratos.access')`:
+  `contratos_listar(p_de, p_ate, p_base, p_status, p_busca, …)` e `contrato_detalhe(p_numero)`.
+- 🔴 `revoke execute … from anon` **com a assinatura completa**, depois do `create` (CLAUDE.md, default privileges).
+- Teste com usuário **sem** `is_admin`: sem o papel → recusa; com o papel → lê.
+
+### 4.4 Tela (CT-6)
+
+- Sidebar: grupo **Contratos** logo abaixo de Suprimentos, gate `contratos.access`; subitem **Lista de Contratos**
+  (`/contratos/lista`, `PermissionRoute permKey="contratos.access"`); `PERMISSIONS.CONTRATOS_ACCESS`; teste
+  `src/test/sidebar-ordem.test.tsx` (ordem esperada + caso "só `contratos.access` → só Contratos").
+- Lista: Nº (decrescente) · Descrição · Entidade · Status · Vigência (início–fim) · Valor atual · Data do contrato.
+  Filtros: De/Até + seletor Data do contrato | Vigência · Status · busca (nº, descrição, entidade). "Lido do Alvo em …".
+- Nomes vindos do Hub: entidade (`compras_entidades_cache`), classe (`classes_rec_desp`), centro de custo
+  (`cost_centers`), produto (`stock_products`) — **conferir cobertura** para os 36 contratos no CT-4.
+
+## 5. Modal de detalhe (aprovado em 04/12/2026)
+
+**Cabeçalho:** nº + descrição; status em destaque; entidade (código, nome, CNPJ); "Prestação de Serviço" · A pagar;
+"Lido do Alvo em …".
+
+**Cartões:** Valor inicial (`ValorInicial`) · Aditivos (`ValorAditivo`) · Valor atual (`ValorAtual`) · Parcelas no
+financeiro "N de M geradas" (parcelas com `ChaveDocFin`).
+
+1. **Resumo** — vigência (início, fim, prorrogação, tipo, renovação); objeto (`Observacao`, "ver mais"); pagamento
+   (`PeriodoVencimento`, `DiaBasePagamento`, `TipoVencimento`, `CodigoCondPag`, `Integracao`); cadastro
+   (`CodigoUsuario`, `Data`); arquivo do contrato (nome do arquivo de `Contrato1Object.ArquivosContrato`).
+2. **Itens** (`ItemContratoChildList`) — produto/serviço (código + nome), quantidade + unidade, valor unitário, valor
+   atual, vigência do item.
+3. **Classe e rateio** — classe (código + nome) e valor; por centro de custo: código + nome, %, valor.
+4. **Parcelas** (`ParcPagContratoChildList`) — nº, competência, vencimento, valor, título no financeiro (`ChaveDocFin`
+   ou "não gerado"); rodapé: soma das parcelas × valor atual. Situação de pagamento: fase 2.
+5. **Aprovação e histórico** — linha do tempo (`ContratoHistStatusChildList` + `HistContratoChildList`), reprovações
+   destacadas com motivo; "Aguardando aprovação de X" **só** com status `Em Espera`; nome do aprovador extraído do
+   texto, com o texto original como reserva.
+
+**Não mostrar:** `DataAprovacao`; `UserProximoAprovador` fora de `Em Espera`; status da versão e do item; períodos do
+histórico de status; `ParcPagContrato.ValorSaldo`; `ValorExecutado`/`ValorReal`; `DataCotacaoMoeda` (017 vem com
+04/08/**2027**); campos de caução, licitação, áreas, manutenção e Clicksign vazios.
+
+## 6. Riscos e armadilhas (checklist para os prompts)
+
+- 🔴 `Contrato/Delete` é **GET**: nunca na whitelist; no Laboratório de API (conexão direta, sem whitelist) um erro de
+  digitação no endpoint exclui o contrato.
+- 200 com objeto em branco não é sucesso (§3.2).
+- `revoke … from anon` com assinatura completa em toda RPC nova.
+- Teste com usuário sem `is_admin` antes de dar a tela por validada (o Pedro tem bypass).
+- PLANO-PAPEIS **A5**: quem tiver **só** o papel Gestor de Contratos cai em "Acesso Restrito" na página de entrada até
+  a PAP-3 sair. Conferir antes de liberar o papel a alguém.
+- PLANO-PAPEIS **A1**: tabela nova nasce com RLS fechada (leitura direta só admin), nunca "allow all for authenticated".
+- Deploy do erp-proxy fora das janelas de cron, em tarefa separada.
+- Agendamento: só com ordem do Pedro.
+
+## 7. Pendências do Pedro
+
+| # | Pendência |
+|---|---|
+| P1 | **Vigência encerrada:** 11 dos 30 Ativos já passaram do fim da vigência; 8 deles têm início = fim (018, 026, 031, 035, 040, 041, 055, 057). Contrato a encerrar no Alvo ou hábito de cadastrar compra pontual como contrato de um dia? Aviso fica fora até decidir. |
+| P2 | **Fim da vigência no filtro:** usar `DataFinalVigencia` ou `DataProrrogacaoVigencia` quando houver prorrogação? (No 017 são iguais.) |
+| P3 | **Pagamento do PJ × projeção `CT`:** as projeções vencidas ficam abertas para sempre? (Pedro: "não sei responder" — fase 2.) |
+| P4 | **Gatilho da integração** que gerou os DocFin do 017 em 10/09 (aprovação foi 12/08). |
+| P5 | **Quem recebe o papel** Gestor de Contratos (define também o usuário do teste sem `is_admin`). |
+| P6 | Apagar o contrato de teste **000000060** pela tela do Alvo. |
+| P7 | Registrar no CLAUDE.md a situação `02.001` e a linha "Para trabalho em Contratos, leia PLANO-CONTRATOS.md"? |
+
+## 8. Diário
+
+| Data | Prompt | Registro |
+|---|---|---|
+| 2026-12-04 | CT-0 | Descoberta só de leitura direto no Alvo (`pef.it4you.inf.br`): swagger (14 rotas `Contrato`), `Load` do 000000060 (teste do Pedro, Proposta) e do 000000017 (Ativo), sondagem de número inexistente (0000000000 e 058 → objeto em branco), 12 `DocFin/Load` (31859–31870), `GetListForComponents` (36 contratos). Captura de Insert/Update da tela enviada pelo Pedro. Nada gravado no Alvo nem no Hub. Decisões do Pedro na §2; modal aprovado na §5. |
