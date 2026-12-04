@@ -10,7 +10,7 @@ foi executado.
 | ID | Tarefa | Onde | Status |
 |---|---|---|---|
 | CT-0 | Descoberta: endpoints, JSON, aprovação, financeiro, lista (só leitura) | Alvo (Lab/API) | **concluído 04/12/2026** (§3) |
-| CT-1 | Whitelist de leitura no `/alvo/passthrough`: `Contrato/GetListForComponents` + `Contrato/Load` | repo `erp-proxy` | pendente — aguarda OK |
+| CT-1 | Whitelist de leitura no `/alvo/passthrough`: `Contrato/GetListForComponents` + `Contrato/Load` | repo `erp-proxy` | **concluído 04/12/2026** — Pedro editou à mão e fez o deploy (hash do commit a informar); teste pelo gateway: Load 200, lista 200 (36), canário 200 (§8) |
 | CT-2 | Tabela do espelho + `sync_runs.job_type` + RLS (SQL aplicar / verificar / rollback) | banco | pendente — aguarda OK |
 | CT-3 | Edge `sync-contratos-cron` (lista + Load, guarda de âncora, ausência confirmada, kill-switch) — **sem** ligar agendamento | Supabase Edge | pendente |
 | CT-4 | Carga inicial (36 contratos) + conferência com a lista do Alvo e com o 017/060 campo a campo | banco | pendente |
@@ -227,3 +227,4 @@ histórico de status; `ParcPagContrato.ValorSaldo`; `ValorExecutado`/`ValorReal`
 | Data | Prompt | Registro |
 |---|---|---|
 | 2026-12-04 | CT-0 | Descoberta só de leitura direto no Alvo (`pef.it4you.inf.br`): swagger (14 rotas `Contrato`), `Load` do 000000060 (teste do Pedro, Proposta) e do 000000017 (Ativo), sondagem de número inexistente (0000000000 e 058 → objeto em branco), 12 `DocFin/Load` (31859–31870), `GetListForComponents` (36 contratos). Captura de Insert/Update da tela enviada pelo Pedro. Nada gravado no Alvo nem no Hub. Decisões do Pedro na §2; modal aprovado na §5. |
+| 2026-12-04 | CT-1 | Pedro acrescentou `"Contrato/Load"` e `"Contrato/GetListForComponents"` em `ALLOWED_ENDPOINTS` (`erp-proxy/src/routes/alvo.ts`), à mão, e o Render publicou (hash do commit a informar). Teste pelo console do Hub, via `/alvo/passthrough` com o JWT do Pedro: **Load** do 000000017 → 200, `Numero` 000000017, `Ativo`, 12 parcelas; **lista** → 200, 36 linhas, primeiro 000000060; **canário** `DocFin/Load` 31859 → 200, `000000017-1` (o que já estava liberado continua funcionando). Nada de escrita liberado. |
