@@ -11,7 +11,7 @@ foi executado.
 |---|---|---|---|
 | CT-0 | Descoberta: endpoints, JSON, aprovação, financeiro, lista (só leitura) | Alvo (Lab/API) | **concluído 04/12/2026** (§3) |
 | CT-1 | Whitelist de leitura no `/alvo/passthrough`: `Contrato/GetListForComponents` + `Contrato/Load` | repo `erp-proxy` | **concluído 04/12/2026** — Pedro editou à mão; deploy no Render do commit `3c529ce`; teste pelo gateway: Load 200, lista 200 (36), canário 200 (§8) |
-| CT-2 | Tabela do espelho + `sync_runs.job_type` + RLS (SQL aplicar / verificar / rollback) | banco | pendente — aguarda OK |
+| CT-2 | Tabela do espelho + `sync_runs.job_type` + RLS (SQL aplicar / verificar / rollback) | banco | **scripts prontos e testados em Postgres 16 local (04/12/2026) — NÃO aplicado; aguarda OK do Pedro** (§4.2, §8) |
 | CT-3 | Edge `sync-contratos-cron` (lista + Load, guarda de âncora, ausência confirmada, kill-switch) — **sem** ligar agendamento | Supabase Edge | pendente |
 | CT-4 | Carga inicial (36 contratos) + conferência com a lista do Alvo e com o 017/060 campo a campo | banco | pendente |
 | CT-5 | Permissão `contratos.access`, papel **Gestor de Contratos**, RPCs `contratos_*` com gate; teste com usuário sem `is_admin` | banco | pendente |
@@ -136,7 +136,18 @@ Serve: `Status` do cabeçalho (fato), `ContratoHistStatusChildList` (quem/quando
 | Status | `Status` |
 | Arquivo do contrato | `Contrato1Object.ArquivosContrato` (caminho no Alvo; rota de download não descoberta) |
 
-## 4. Desenho (RASCUNHO — nada aplicado; revisar no CT-2 lendo o schema antes)
+### 3.8 Alvo lento no minuto :20 (medido em 04/12/2026, no CT-2)
+
+- Às **12h19–12h20 BRT** o `Contrato/Load` do 017 e a lista responderam
+  `{"ClassName":"Riosoft.Framework.Util.Classes.BrokenRulesException","Message":"Default_CommandTimeout",…}` — sem a
+  chave `Numero`. Às 12h49, as mesmas chamadas responderam normalmente (5–9 s).
+- O minuto :20 é o da rotina de Vendas: job 37 `sync-nf-saida-3x-dia` = `20 10-23 * * 1-5` UTC, ou seja **de hora em
+  hora, 07h20–20h20 BRT, dias úteis** (o nome "3x-dia" ficou antigo), e varreduras (jobs 38–41) às 02h00–02h15 BRT
+  todos os dias. Indício forte de que o Alvo engasga com duas rotinas ao mesmo tempo.
+- Consequência: a rotina de Contratos **não** roda no :20; e o envelope de erro tem de ser tratado como falha
+  temporária (§4.1.1), nunca como "contrato excluído".
+
+## 4. Desenho (nada aplicado; §4.2 já com scripts testados localmente)
 
 ### 4.1 Rotina (CT-3), molde `sync-nf-saida-cron`
 
@@ -147,13 +158,46 @@ Serve: `Status` do cabeçalho (fato), `ContratoHistStatusChildList` (quem/quando
   vivos marcados como excluídos no módulo de Suprimentos). Na tela: "Excluído no Alvo", nunca sumiço silencioso.
 - `sync_runs`: **ler a constraint `sync_runs_job_type_check` antes** (lição do VND-4) e incluir o tipo novo.
 - Kill-switch em `sync_settings`. Agendamento só no CT-7.
+- **Regras já fixadas pelas RPCs do CT-2 (a Edge só precisa respeitá-las):**
+  - mandar a lista **COMPLETA** (todas as páginas juntas) numa chamada só de `contratos_registrar_lista`;
+  - para cada contrato `pendente`, chamar `contratos_gravar_detalhe` com o corpo do `Load` como veio; se der erro
+    (timeout do Alvo, contradição, outro contrato), chamar `contratos_registrar_falha` com a mensagem;
+  - **nunca** rodar no minuto :20 (rotina de Vendas, §3.8).
 
-### 4.2 Tabela (CT-2)
+### 4.1.1 Três respostas do `Contrato/Load` (medidas em 04/12/2026) e o que a cópia faz
 
-Uma tabela de cabeçalho com colunas filtráveis + o `Load` completo em `jsonb` (filhas lidas do `jsonb` pela RPC de
-detalhe). Colunas candidatas: empresa/filial + número (chave), status, data do contrato, entidade, descrição
-(`Contrato1Object.Nome`), valores inicial/aditivo/atual, início/fim/prorrogação da vigência, PAG/REC, tipo, moeda,
-`payload_alvo`, lido_em, ausente_desde. Leitura direta **só admin** (RLS); usuários leem pelas RPCs.
+| Resposta | Como reconhecer | Cópia |
+|---|---|---|
+| Contrato | `Numero` preenchido e igual ao pedido | grava (versão nova só se o hash mudou) |
+| Em branco (HTTP 200) | `Numero = ""`, objeto com 282 chaves | exclusão **só** se o contrato também saiu da lista (`fora_da_lista_desde`); senão erro, nada marcado |
+| Erro do Alvo | sem a chave `Numero` (ex.: `BrokenRulesException` `"Default_CommandTimeout"`) | erro → `contratos_registrar_falha` (15 min, 1 h, 6 h, 24 h; 5ª = estacionado) |
+
+### 4.2 Tabela (CT-2) — `sql/CT-2-contratos.sql` (+ `-verificar.sql`, `-rollback.sql`)
+
+Molde `sql/VND-3-nf-saida.sql`, enxugado (36 contratos, tela só de leitura):
+
+- **`contratos`** — cabeçalho. LIVRO: status, PAG/REC, tipo, data do contrato, entidade, moeda, valores inicial /
+  aditivo / atual / total, início / fim / prorrogação da vigência, tipo de vigência, dia base, integração e, **só do
+  detalhe**, descrição (`Contrato1Object.Nome`), objeto (`Observacao`), renovação, período de vencimento, condição de
+  pagamento, cadastrado por. ESPELHO: hash da linha da lista e do detalhe, versão, fila (`pendente` / `carregado` /
+  `erro` / `estacionado`), tentativas, leituras, `fora_da_lista_desde`, `ausente_desde`, `situacao_hub`
+  (`no_alvo` / `excluido_no_alvo`). Identidade: (empresa/filial, número do Alvo).
+- **`contratos_versao`** — cada versão diferente do `Load`, inteira em `jsonb`. As filhas (itens, rateio, parcelas,
+  histórico de aprovação) **não** viram tabelas: a RPC de detalhe do CT-5 lê do `jsonb` da última versão.
+  Hash = JSON inteiro: medido em 04/12/2026 que nenhum campo do `Load` nem da lista muda entre leituras (3 leituras
+  do 017; 2 da lista de 36).
+- **RPCs da rotina** (`SECURITY DEFINER`, só `service_role`): `contratos_registrar_lista(jsonb, boolean)`,
+  `contratos_gravar_detalhe(uuid, jsonb)`, `contratos_registrar_falha(uuid, text)`. Auxiliares internas sem EXECUTE
+  para ninguém além do dono.
+- **Anti-wipe:** lista vazia recusada; se mais de max(3, 10% dos vivos) sumirem de uma vez, a lista inteira é recusada
+  (nada gravado), salvo `p_aceitar_ausencias = true` (uso manual, depois de conferir no Alvo).
+- **Linha da lista não apaga campo do detalhe** (a lista traz `Contrato1Object` com `Nome = null`).
+- **Segurança:** RLS nas duas tabelas, leitura direta só admin (`_is_admin()`); `revoke` de anon e de escrita de
+  authenticated; `revoke execute` com assinatura completa em todas as funções.
+- **Fora das tabelas novas:** acrescenta `'contratos'` ao fim do CHECK `sync_runs_job_type_check` (hoje com **16**
+  tipos: depois do VND-4 entrou `envio_aprovacao`) e a linha `sync-contratos` em `sync_settings` (ligada, sem
+  agendamento). O script **recusa** aplicar se o CHECK não for exatamente o de 04/12/2026, se já houver objeto
+  `contratos*` ou se a linha já existir. O rollback **recusa** se já houver execução `contratos` em `sync_runs`.
 
 ### 4.3 Permissão, papel e RPCs (CT-5), molde `sql/VND-7-vendas-tela.sql`
 
@@ -207,7 +251,10 @@ histórico de status; `ParcPagContrato.ValorSaldo`; `ValorExecutado`/`ValorReal`
 - PLANO-PAPEIS **A5**: quem tiver **só** o papel Gestor de Contratos cai em "Acesso Restrito" na página de entrada até
   a PAP-3 sair. Conferir antes de liberar o papel a alguém.
 - PLANO-PAPEIS **A1**: tabela nova nasce com RLS fechada (leitura direta só admin), nunca "allow all for authenticated".
-- Deploy do erp-proxy fora das janelas de cron, em tarefa separada.
+- Deploy do erp-proxy em tarefa separada e **fora do minuto :20 entre 07h20 e 20h20 BRT nos dias úteis** (Vendas, job
+  37) e fora de 02h00–02h15 BRT (varreduras de Vendas). ⚠ No CT-1 passei ao Pedro os horários antigos do PLANO-VENDAS
+  (08h20 / 13h20 / 18h20); o deploy passou no teste, sem dano, mas a regra correta é esta.
+- Rotina de Contratos (CT-3/CT-7) **nunca no minuto :20** (§3.8).
 - Agendamento: só com ordem do Pedro.
 
 ## 7. Pendências do Pedro
@@ -228,3 +275,4 @@ histórico de status; `ParcPagContrato.ValorSaldo`; `ValorExecutado`/`ValorReal`
 |---|---|---|
 | 2026-12-04 | CT-0 | Descoberta só de leitura direto no Alvo (`pef.it4you.inf.br`): swagger (14 rotas `Contrato`), `Load` do 000000060 (teste do Pedro, Proposta) e do 000000017 (Ativo), sondagem de número inexistente (0000000000 e 058 → objeto em branco), 12 `DocFin/Load` (31859–31870), `GetListForComponents` (36 contratos). Captura de Insert/Update da tela enviada pelo Pedro. Nada gravado no Alvo nem no Hub. Decisões do Pedro na §2; modal aprovado na §5. |
 | 2026-12-04 | CT-1 | Pedro acrescentou `"Contrato/Load"` e `"Contrato/GetListForComponents"` em `ALLOWED_ENDPOINTS` (`erp-proxy/src/routes/alvo.ts`), à mão, e o Render publicou o commit `3c529ce`. Teste pelo console do Hub, via `/alvo/passthrough` com o JWT do Pedro: **Load** do 000000017 → 200, `Numero` 000000017, `Ativo`, 12 parcelas; **lista** → 200, 36 linhas, primeiro 000000060; **canário** `DocFin/Load` 31859 → 200, `000000017-1` (o que já estava liberado continua funcionando). Nada de escrita liberado. |
+| 2026-12-04 | CT-2 | **Scripts escritos e testados; nada aplicado no Supabase.** Pré-voo só de leitura no banco: `compras_pedidos` = 2.621, `nf_saida` = 2.386 (projeto confirmado pelo conteúdo); nenhum objeto `contrat*` (só a função `rh_agente_rotulo_contrato`, sem conflito); CHECK de `sync_runs` com **16** tipos (`envio_aprovacao` entrou depois do VND-4); `sync_settings` com `job_name` único e `enabled` default true; job 37 de Vendas de hora em hora aos :20. Alvo: `Load` do 017 idêntico em 3 leituras e lista de 36 idêntica em 2 ⇒ hash do JSON inteiro; às 12h19–12h20 BRT o Alvo respondeu `Default_CommandTimeout` (§3.8). Arquivos: `sql/CT-2-contratos.sql`, `-verificar.sql`, `-rollback.sql`, `-teste-ambiente.sql`, `-teste-local.sql`. **Teste em Postgres 16 local** com papéis e default privileges do Supabase reproduzidos e as amostras reais do Alvo: conferência 14/14; funcionais T1–T14 OK (lista 36 novos; 2ª lista 36 iguais; Load 017 grava versão 1 com descrição/objeto/cadastro e 12 parcelas no payload; mesmo Load = sem mudança; lista depois do Load não apaga a descrição; `Default_CommandTimeout` recusado com cópia intacta; falha → 15 min e zera na leitura boa; Load em branco de contrato na lista recusado; detalhe de outro contrato recusado; lista vazia e lista com 10/36 recusadas; 060 fora da lista + Load em branco ⇒ `excluido_no_alvo`; volta na lista desfaz; `p_aceitar_ausencias` marca sem excluir; 5ª falha ⇒ estacionado); acesso: anon e authenticated sem admin barrados (tabela, RPCs e auxiliares), admin lê 36; rollback recusa com execução `contratos` em `sync_runs` e, sem ela, volta o CHECK às 16 entradas originais (texto idêntico) e remove tudo; aplicar recusa com CHECK diferente e por cima de aplicação anterior, sem deixar nada. Aguardando OK do Pedro para aplicar (`apply_migration`, uma transação). |
