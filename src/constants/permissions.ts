@@ -46,6 +46,10 @@ export const PERMISSIONS = {
   // Vendas → Notas de Saída (NF-e/NFS-e emitidas pela P&F, espelho do Alvo, só leitura — PLANO-VENDAS VND-7).
   // Papel: visualizador_vendas. Gate real nas RPCs vendas_notas_listar / vendas_nota_detalhe / vendas_itens_listar.
   VENDAS_NOTAS_ACCESS: "vendas.notas.access",
+  // ─── Módulo Contratos ───────────────────────────────────────────
+  // Contratos → Lista de Contratos (módulo CT do Alvo, espelho, só leitura — PLANO-CONTRATOS CT-5/CT-6).
+  // Papel: gestor_contratos ("Gestor de Contratos"). Gate real nas RPCs contratos_listar / contrato_detalhe.
+  CONTRATOS_ACCESS: "contratos.access",
   // ─── Administração global ───────────────────────────────────────
   ADMIN_USERS_MANAGE: "admin.users.manage",
 

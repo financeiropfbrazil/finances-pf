@@ -34,6 +34,7 @@ import ClassesRecDesp from "./pages/settings/ClassesRecDesp";
 import UsersSettings from "./pages/settings/Users";
 import LideresCC from "./pages/settings/LideresCC";
 import VendasNotasSaida from "./pages/VendasNotasSaida";
+import ContratosLista from "./pages/ContratosLista";
 import CreditCards from "./pages/CreditCards";
 import CreditCardDetail from "./pages/CreditCardDetail";
 import CreditCardInvoice from "./pages/CreditCardInvoice";
@@ -188,6 +189,17 @@ function AppRoutes() {
           element={
             <PermissionRoute permKey="vendas.notas.access">
               <VendasNotasSaida />
+            </PermissionRoute>
+          }
+        />
+        {/* Contratos › Lista de Contratos (PLANO-CONTRATOS CT-6). Gate real: RPCs contratos_listar /
+            contrato_detalhe (contratos.access, papel Gestor de Contratos). */}
+        <Route path="/contratos" element={<Navigate to="/contratos/lista" replace />} />
+        <Route
+          path="/contratos/lista"
+          element={
+            <PermissionRoute permKey="contratos.access">
+              <ContratosLista />
             </PermissionRoute>
           }
         />
