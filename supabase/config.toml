@@ -94,6 +94,11 @@ verify_jwt = false
 [functions.sync-nf-saida-cron]
 verify_jwt = false
 
+# sync-contratos-cron (PLANO-CONTRATOS, CT-3): reachable sem JWT — o cron/pg_net não manda JWT.
+# A auth real é o x-cron-secret dentro da função.
+[functions.sync-contratos-cron]
+verify_jwt = false
+
 # exportar-notas-balancete (PLANO-VENDAS, VND-9): o Balancete P&F chama sem JWT do Hub.
 # A auth real é o x-api-key (segredo BALANCETE_EXPORT_KEY) dentro da função.
 [functions.exportar-notas-balancete]
