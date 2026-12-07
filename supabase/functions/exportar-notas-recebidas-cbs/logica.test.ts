@@ -1,6 +1,8 @@
 // deno test supabase/functions/exportar-notas-recebidas-cbs/logica.test.ts
 import { assert, assertEquals } from "jsr:@std/assert@1.0.8";
-import { chaveConfere, cnpj, icmsNfe, lerPedido, montarNfe, montarNfse, valoresNfe, valoresNfse } from "./logica.ts";
+import {
+  chaveConfere, classificacaoNfse, cnpj, icmsNfe, itensNfe, lerPedido, montarNfe, montarNfse, valoresNfe, valoresNfse,
+} from "./logica.ts";
 
 const HOJE = "2026-11-26";
 const NFE44 = "35261111222333000181550010000001231000000010";
@@ -119,4 +121,78 @@ Deno.test("NF-e do Simples (NFE-23-A): IBS/CBS do gTribSN à parte, sem mexer em
   assertEquals([nfe.valor_cbs, nfe.valor_ibs, nfe.valor_cbs_simples, nfe.valor_ibs_simples], [0, 0, 6, 0.2]);
   const antiga = montarNfe({ chave_acesso: NFE44, raw_xml: XML_NFE, emitente_cnpj: "11222333000181" });
   assertEquals([antiga.valor_cbs, antiga.valor_cbs_simples, antiga.valor_ibs_simples], [38.97, null, null]);
+});
+
+// NFE-23-B: itens no formato real do XML (NT 2025.002), com quebras de linha; números e produtos fictícios.
+const DET_200004 = `<det nItem="1">
+  <prod><cProd>000560</cProd><xProd>PRODUTO A</xProd><NCM>90183929</NCM><cBenef>XX000000</cBenef><CFOP>6102</CFOP>
+    <vProd>3900.00</vProd></prod>
+  <imposto><ICMS><ICMS40><orig>0</orig><CST>40</CST></ICMS40></ICMS>
+    <PIS><PISAliq><CST>01</CST><vBC>3900.00</vBC></PISAliq></PIS>
+    <IBSCBS>
+      <CST>200</CST>
+      <cClassTrib>200004</cClassTrib>
+      <gIBSCBS>
+        <vBC>3757.65</vBC>
+        <gIBSUF><pIBSUF>0.10</pIBSUF><gRed><pRedAliq>100.00</pRedAliq><pAliqEfet>0.00</pAliqEfet></gRed><vIBSUF>0.00</vIBSUF></gIBSUF>
+        <gIBSMun><pIBSMun>0.00</pIBSMun><vIBSMun>0.00</vIBSMun></gIBSMun>
+        <vIBS>0.00</vIBS>
+        <gCBS><pCBS>0.90</pCBS><gRed><pRedAliq>100.00</pRedAliq><pAliqEfet>0.00</pAliqEfet></gRed><vCBS>0.00</vCBS></gCBS>
+      </gIBSCBS>
+    </IBSCBS>
+  </imposto>
+</det>`;
+const DET_000001 = `<det nItem='2'><prod><NCM>39269090</NCM><CFOP>5102</CFOP><vProd>200.00</vProd></prod>
+  <imposto><IPI><IPITrib><CST>99</CST></IPITrib></IPI><IBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib>
+  <gIBSCBS><vBC>200.00</vBC><gIBSUF><pIBSUF>0.10</pIBSUF><vIBSUF>0.20</vIBSUF></gIBSUF>
+  <gIBSMun><pIBSMun>0.00</pIBSMun><vIBSMun>0.00</vIBSMun></gIBSMun><vIBS>0.20</vIBS>
+  <gCBS><pCBS>0.90</pCBS><vCBS>1.80</vCBS></gCBS></gIBSCBS></IBSCBS></imposto></det>`;
+const DET_SEM = `<det nItem="3"><prod><NCM>84713012</NCM><CFOP>5102</CFOP><vProd>50.00</vProd></prod>
+  <imposto><ICMS><ICMS00><CST>00</CST></ICMS00></ICMS></imposto></det>`;
+const xmlItens = (...dets: string[]) =>
+  `<nfeProc><NFe><infNFe>${dets.join("\n")}<total><ICMSTot><vProd>4150.00</vProd></ICMSTot></total></infNFe></NFe></nfeProc>`;
+
+Deno.test("itens da NF-e (NFE-23-B): classificação do IBS/CBS do item, não os CST de ICMS/PIS/IPI", () => {
+  const itens = itensNfe(xmlItens(DET_200004, DET_000001, DET_SEM));
+  assertEquals(itens, [
+    {
+      n_item: 1, ncm: "90183929", cfop: "6102", valor: 3900, cst: "200", cclasstrib: "200004", base_cbs: 3757.65,
+      p_cbs: 0.9, p_red_cbs: 100, valor_cbs: 0, p_ibs_uf: 0.1, p_ibs_mun: 0, valor_ibs: 0,
+    },
+    {
+      n_item: 2, ncm: "39269090", cfop: "5102", valor: 200, cst: "000", cclasstrib: "000001", base_cbs: 200,
+      p_cbs: 0.9, valor_cbs: 1.8, p_ibs_uf: 0.1, p_ibs_mun: 0, valor_ibs: 0.2,
+    },
+    // Sem o grupo IBSCBS: só NCM, CFOP e valor (o CST 00 é do ICMS).
+    { n_item: 3, ncm: "84713012", cfop: "5102", valor: 50 },
+  ]);
+  assertEquals(itensNfe(null), []);
+  assertEquals(itensNfe("<NFe><infNFe><total/></infNFe></NFe>"), []);
+  // A soma da CBS dos itens confere com a da nota de teste.
+  assertEquals(itens.reduce((s, i) => s + (i.valor_cbs ?? 0), 0), 1.8);
+});
+
+Deno.test("itens do Simples (gTribSN no item): CST sem cClassTrib nem valores do regime regular", () => {
+  const xml = nfeSimples("<CRT>1</CRT>", "<vBCIBSCBS>0.00</vBCIBSCBS><gTribSN><vIBSSN>0.20</vIBSSN><vCBSSN>6.00</vCBSSN></gTribSN>");
+  assertEquals(itensNfe(xml), [{ n_item: 1, valor: 100, cst: "000" }, { n_item: 2, valor: 140, cst: "000" }]);
+});
+
+Deno.test("NFS-e (NFE-23-B): CST e cClassTrib do gIBSCBS da DPS", () => {
+  const xml = `<NFSe><infNFSe><IBSCBS><valores><vBC>481.20</vBC></valores><totCIBS><gCBS><vCBS>4.33</vCBS></gCBS></totCIBS></IBSCBS>
+    <valores><trib><tribFed><piscofins><CST>01</CST></piscofins></tribFed></trib></valores>
+    <DPS><infDPS><IBSCBS><finNFSe>0</finNFSe><valores><trib><gIBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib></gIBSCBS></trib></valores></IBSCBS></infDPS></DPS></infNFSe></NFSe>`;
+  assertEquals(classificacaoNfse(xml), { cst: "000", cclasstrib: "000001" });
+  assertEquals(classificacaoNfse(XML_NFSE), { cst: null, cclasstrib: null });
+  assertEquals(classificacaoNfse(null), { cst: null, cclasstrib: null });
+  const nfse = montarNfse({ chave_acesso: NFSE50, numero: "1", prestador_doc: "11222333000181" }, xml);
+  assertEquals([nfse.cst, nfse.cclasstrib, nfse.valor_cbs], ["000", "000001", 4.33]);
+});
+
+Deno.test("montagem (NFE-23-B): NF-e com itens; sem XML, lista vazia; nada do produto além de NCM", () => {
+  const nfe = montarNfe({ chave_acesso: NFE44, raw_xml: xmlItens(DET_200004), emitente_cnpj: "11222333000181" });
+  assertEquals(nfe.itens.length, 1);
+  assertEquals(nfe.itens[0].cclasstrib, "200004");
+  assert(!JSON.stringify(nfe).includes("PRODUTO A"));
+  assert(!JSON.stringify(nfe).includes("000560"));
+  assertEquals(montarNfe({ chave_acesso: NFE44, raw_xml: null }).itens, []);
 });

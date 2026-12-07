@@ -142,6 +142,71 @@ export function valoresNfse(xml: string | null): Valores & { competencia: string
   };
 }
 
+// ---------------------------------------------------------------------
+// NFE-23-B (07/12/2026): a classificação do IBS/CBS por item (NF-e) e da nota (NFS-e), para o Cockpit mostrar o
+// cClassTrib e a descrição. Só os campos do IBS/CBS; sem nome nem código de produto.
+// ---------------------------------------------------------------------
+
+/** Tira os campos nulos (campo ausente no XML = fora do item), como a janela de vendas (VND-10-D). */
+function semNulos<T extends Record<string, unknown>>(o: T): Partial<T> {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== undefined)) as Partial<T>;
+}
+
+export interface ItemNfe {
+  n_item: number;
+  ncm: string | null;
+  cfop: string | null;
+  valor: number | null; // prod/vProd
+  cst: string | null; // imposto/IBSCBS/CST
+  cclasstrib: string | null; // imposto/IBSCBS/cClassTrib
+  base_cbs: number | null; // gIBSCBS/vBC
+  p_cbs: number | null; // gCBS/pCBS
+  p_red_cbs: number | null; // gCBS/gRed/pRedAliq
+  valor_cbs: number | null; // gCBS/vCBS
+  p_ibs_uf: number | null; // gIBSUF/pIBSUF
+  p_ibs_mun: number | null; // gIBSMun/pIBSMun
+  valor_ibs: number | null; // gIBSCBS/vIBS (UF + município)
+}
+
+const grupo = (xml: string, nome: string): string => new RegExp(`<${nome}>([\\s\\S]*?)</${nome}>`).exec(xml)?.[1] ?? "";
+
+// NF-e: um item por <det nItem="n">. O CST do IBS/CBS é o do grupo <IBSCBS> do item (os outros <CST> do item são de
+// ICMS, IPI, PIS e Cofins). Item sem <IBSCBS> (fornecedor que ainda não manda): só NCM, CFOP e valor.
+// Tributação monofásica (gIBSCBSMono) e outros grupos especiais: só CST e cClassTrib (nenhum caso nas notas de 2026).
+export function itensNfe(xml: string | null): Partial<ItemNfe>[] {
+  if (!xml) return [];
+  const itens: Partial<ItemNfe>[] = [];
+  for (const m of xml.matchAll(/<det\s+nItem=["'](\d+)["'][^>]*>([\s\S]*?)<\/det>/g)) {
+    const det = m[2];
+    const prod = grupo(det, "prod");
+    const ibscbs = grupo(det, "IBSCBS");
+    const g = grupo(ibscbs, "gIBSCBS");
+    const gCBS = grupo(g, "gCBS");
+    itens.push(semNulos({
+      n_item: Number(m[1]),
+      ncm: tag(prod, "NCM") || null,
+      cfop: tag(prod, "CFOP") || null,
+      valor: num(tag(prod, "vProd")),
+      cst: tag(ibscbs, "CST") || null,
+      cclasstrib: tag(ibscbs, "cClassTrib") || null,
+      base_cbs: num(tag(g, "vBC")),
+      p_cbs: num(tag(gCBS, "pCBS")),
+      p_red_cbs: num(tag(grupo(gCBS, "gRed"), "pRedAliq")),
+      valor_cbs: num(tag(gCBS, "vCBS")),
+      p_ibs_uf: num(tag(grupo(g, "gIBSUF"), "pIBSUF")),
+      p_ibs_mun: num(tag(grupo(g, "gIBSMun"), "pIBSMun")),
+      valor_ibs: num(tag(g, "vIBS")),
+    }));
+  }
+  return itens;
+}
+
+// NFS-e nacional: uma classificação por nota, no grupo <IBSCBS> da DPS (<valores><trib><gIBSCBS><CST>, <cClassTrib>).
+export function classificacaoNfse(xml: string | null): { cst: string | null; cclasstrib: string | null } {
+  const g = xml ? grupo(xml, "gIBSCBS") : "";
+  return { cst: tag(g, "CST") || null, cclasstrib: tag(g, "cClassTrib") || null };
+}
+
 /** Uma NF-e como viaja para o Cockpit: só o cabeçalho e os valores de CBS/IBS (sem XML). */
 export function montarNfe(n: Record<string, any>) {
   const v = valoresNfe(n.raw_xml ?? null);
@@ -167,12 +232,15 @@ export function montarNfe(n: Record<string, any>) {
     // NF-e: o Hub não acompanha o cancelamento no fisco (PLANO-NFE, regra 2): null = não se sabe.
     cancelada: null,
     chegou_em: n.imported_at ?? null,
+    // NFE-23-B: itens com a classificação do IBS/CBS; [] = sem XML. Sem o campo = janela anterior.
+    itens: itensNfe(n.raw_xml ?? null),
   };
 }
 
 /** Uma NFS-e como viaja para o Cockpit (a situação no fisco vem do ambiente nacional). */
 export function montarNfse(n: Record<string, any>, xml: string | null) {
   const v = valoresNfse(xml);
+  const ct = classificacaoNfse(xml);
   const doc = cnpj(n.prestador_doc);
   return {
     chave: n.chave_acesso as string,
@@ -189,6 +257,9 @@ export function montarNfse(n: Record<string, any>, xml: string | null) {
     base_cbs: v.base,
     valor_cbs: v.cbs,
     valor_ibs: v.ibs,
+    // NFE-23-B: classificação do IBS/CBS da nota (null = o XML não traz).
+    cst: ct.cst,
+    cclasstrib: ct.cclasstrib,
     cancelada: n.situacao_fisco === "cancelada" || n.situacao_fisco === "substituida",
     situacao_fisco: n.situacao_fisco ?? null,
     lancada_alvo: n.situacao_alvo ?? null,
