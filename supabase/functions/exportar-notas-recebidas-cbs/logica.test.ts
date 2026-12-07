@@ -46,9 +46,10 @@ Deno.test("só CNPJ sai do Hub (LGPD)", () => {
 });
 
 Deno.test("NF-e: valores do IBSCBSTot; sem o grupo, null", () => {
-  assertEquals(valoresNfe(XML_NFE), { base: 4329.99, cbs: 38.97, ibs: 4.33 });
-  assertEquals(valoresNfe("<NFe><total><ICMSTot/></total></NFe>"), { base: null, cbs: null, ibs: null });
-  assertEquals(valoresNfe(null), { base: null, cbs: null, ibs: null });
+  const nada = { cbs_simples: null, ibs_simples: null };
+  assertEquals(valoresNfe(XML_NFE), { base: 4329.99, cbs: 38.97, ibs: 4.33, ...nada });
+  assertEquals(valoresNfe("<NFe><total><ICMSTot/></total></NFe>"), { base: null, cbs: null, ibs: null, ...nada });
+  assertEquals(valoresNfe(null), { base: null, cbs: null, ibs: null, ...nada });
 });
 
 Deno.test("NFS-e: o grupo da nota (com totCIBS), não o da DPS; competência e série da DPS", () => {
@@ -82,4 +83,40 @@ Deno.test("NF-e: ICMS da nota (NFE-22-A): base, valor, mercadoria e IPI", () => 
   const nfe = montarNfe({ chave_acesso: NFE44, raw_xml: XML_NFE, emitente_cnpj: "11222333000181" });
   assertEquals(nfe.base_icms, 4329.99);
   assertEquals(nfe.valor_mercadoria, 4329.99);
+});
+
+// NFE-23-A: NT 2026.005 (Simples Nacional). Formato da NT; números fictícios. O gTribSN dos itens fica fora do total.
+const nfeSimples = (emit: string, ibscbsTot: string) => `<nfeProc><NFe><infNFe><emit><CNPJ>11222333000181</CNPJ>${emit}</emit>
+  <det nItem="1"><prod><cAtivSN>1</cAtivSN><vProd>100.00</vProd></prod><imposto><IBSCBS><CST>000</CST>
+    <gTribSN><gIBSSN><pIBSSN>0.1000</pIBSSN><vIBSSN>0.08</vIBSSN></gIBSSN><gCBSSN><pCBSSN>2.5000</pCBSSN><vCBSSN>2.50</vCBSSN></gCBSSN></gTribSN></IBSCBS></imposto></det>
+  <det nItem="2"><prod><cAtivSN>1</cAtivSN><vProd>140.00</vProd></prod><imposto><IBSCBS><CST>000</CST>
+    <gTribSN><gIBSSN><pIBSSN>0.1000</pIBSSN><vIBSSN>0.12</vIBSSN></gIBSSN><gCBSSN><pCBSSN>2.5000</pCBSSN><vCBSSN>3.50</vCBSSN></gCBSSN></gTribSN></IBSCBS></imposto></det>
+  <total><ICMSTot><vBC>0.00</vBC><vICMS>0.00</vICMS><vProd>240.00</vProd><vNF>240.00</vNF></ICMSTot>
+  <IBSCBSTot>${ibscbsTot}</IBSCBSTot></total></infNFe></NFe></nfeProc>`;
+const GIBS = (v: string) => `<gIBS><gIBSUF><vIBSUF>${v}</vIBSUF></gIBSUF><gIBSMun><vIBSMun>0.00</vIBSMun></gIBSMun><vIBS>${v}</vIBS></gIBS>`;
+
+Deno.test("NF-e do Simples (NFE-23-A): IBS/CBS do gTribSN à parte, sem mexer em cbs/ibs", () => {
+  // CRT 1 sem regime regular: só o gTribSN tem valor.
+  const crt1 = nfeSimples("<CRT>1</CRT>", `<vBCIBSCBS>0.00</vBCIBSCBS>${GIBS("0.00")}<gCBS><vCBS>0.00</vCBS></gCBS>
+    <gTribSN><vIBSSN>0.20</vIBSSN><vCBSSN>6.00</vCBSSN></gTribSN>`);
+  assertEquals(valoresNfe(crt1), { base: 0, cbs: 0, ibs: 0, cbs_simples: 6, ibs_simples: 0.2 });
+  // CRT 1 sem gIBS/gCBS no total: cbs/ibs ficam null, o Simples vem igual.
+  const soSn = nfeSimples("<CRT>1</CRT>", "<vBCIBSCBS>0.00</vBCIBSCBS><gTribSN><vIBSSN>0.20</vIBSSN><vCBSSN>6.00</vCBSSN></gTribSN>");
+  assertEquals(valoresNfe(soSn), { base: 0, cbs: null, ibs: null, cbs_simples: 6, ibs_simples: 0.2 });
+  // CRT 2 acima do sublimite: IBS normal em gIBS, CBS zerada em gCBS, CBS do Simples em gTribSN.
+  const crt2 = nfeSimples("<CRT>2</CRT>", `<vBCIBSCBS>240.00</vBCIBSCBS>${GIBS("0.24")}<gCBS><vCBS>0.00</vCBS></gCBS>
+    <gTribSN><vIBSSN>0.00</vIBSSN><vCBSSN>6.00</vCBSSN></gTribSN>`);
+  assertEquals(valoresNfe(crt2), { base: 240, cbs: 0, ibs: 0.24, cbs_simples: 6, ibs_simples: 0 });
+  // CRT 3 com opção pelo Simples pendente (tpRegimeIBSCBS = 2): vale o regime regular; o gTribSN fica de fora.
+  const pendente = nfeSimples("<CRT>3</CRT><tpRegimeIBSCBS>2</tpRegimeIBSCBS>", `<vBCIBSCBS>240.00</vBCIBSCBS>${GIBS("0.24")}
+    <gCBS><vCBS>2.16</vCBS></gCBS><gTribSN><vIBSSN>0.20</vIBSSN><vCBSSN>6.00</vCBSSN></gTribSN>`);
+  assertEquals(valoresNfe(pendente), { base: 240, cbs: 2.16, ibs: 0.24, cbs_simples: null, ibs_simples: null });
+  // Simples que optou pelo regime regular (tpRegimeIBSCBS = 1): sem gTribSN, como qualquer nota regular.
+  const optou = nfeSimples("<CRT>1</CRT><tpRegimeIBSCBS>1</tpRegimeIBSCBS>", `<vBCIBSCBS>240.00</vBCIBSCBS>${GIBS("0.24")}<gCBS><vCBS>2.16</vCBS></gCBS>`);
+  assertEquals(valoresNfe(optou), { base: 240, cbs: 2.16, ibs: 0.24, cbs_simples: null, ibs_simples: null });
+  // Na montagem: os dois campos novos; a nota regular de antes sai com eles null.
+  const nfe = montarNfe({ chave_acesso: NFE44, raw_xml: crt1, emitente_cnpj: "11222333000181" });
+  assertEquals([nfe.valor_cbs, nfe.valor_ibs, nfe.valor_cbs_simples, nfe.valor_ibs_simples], [0, 0, 6, 0.2]);
+  const antiga = montarNfe({ chave_acesso: NFE44, raw_xml: XML_NFE, emitente_cnpj: "11222333000181" });
+  assertEquals([antiga.valor_cbs, antiga.valor_cbs_simples, antiga.valor_ibs_simples], [38.97, null, null]);
 });

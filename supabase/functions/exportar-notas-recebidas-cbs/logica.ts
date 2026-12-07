@@ -72,13 +72,33 @@ export interface Valores {
   ibs: number | null;
 }
 
+export interface ValoresNfe extends Valores {
+  cbs_simples: number | null;
+  ibs_simples: number | null;
+}
+
 // NF-e: totais da nota em <total><IBSCBSTot> (vBCIBSCBS, gIBS/vIBS, gCBS/vCBS). Sem o grupo: tudo null.
-export function valoresNfe(xml: string | null): Valores {
+// NFE-23-A (NT 2026.005, entra em produção em 14/12/2026): o fornecedor do Simples Nacional sem regime regular do
+// IBS/CBS manda o IBS/CBS em <IBSCBSTot><gTribSN> (vIBSSN, vCBSSN), e não em gIBS/gCBS. Esses valores vão à
+// parte (cbs_simples, ibs_simples), sem mexer em cbs/ibs: CRT 1 traz só o gTribSN; CRT 2 acima do sublimite traz
+// o IBS em gIBS, a CBS zerada em gCBS e a CBS do Simples em gTribSN. Com tpRegimeIBSCBS no emitente (opção pelo
+// regime regular, ou opção pelo Simples pendente), a nota conta como regime regular para todos os fins
+// (NT 2026.005, §2.1): o gTribSN que vier junto é só informativo e fica de fora.
+export function valoresNfe(xml: string | null): ValoresNfe {
   const bloco = xml ? /<IBSCBSTot>([\s\S]*?)<\/IBSCBSTot>/.exec(xml)?.[1] : undefined;
-  if (!bloco) return { base: null, cbs: null, ibs: null };
+  if (!xml || !bloco) return { base: null, cbs: null, ibs: null, cbs_simples: null, ibs_simples: null };
   const gIBS = /<gIBS>([\s\S]*?)<\/gIBS>/.exec(bloco)?.[1] ?? "";
   const gCBS = /<gCBS>([\s\S]*?)<\/gCBS>/.exec(bloco)?.[1] ?? "";
-  return { base: num(tag(bloco, "vBCIBSCBS")), cbs: num(tag(gCBS, "vCBS")), ibs: num(tag(gIBS, "vIBS")) };
+  const emit = /<emit>([\s\S]*?)<\/emit>/.exec(xml)?.[1] ?? "";
+  const regimeRegular = tag(emit, "tpRegimeIBSCBS") !== undefined;
+  const sn = regimeRegular ? "" : (/<gTribSN>([\s\S]*?)<\/gTribSN>/.exec(bloco)?.[1] ?? "");
+  return {
+    base: num(tag(bloco, "vBCIBSCBS")),
+    cbs: num(tag(gCBS, "vCBS")),
+    ibs: num(tag(gIBS, "vIBS")),
+    cbs_simples: num(tag(sn, "vCBSSN")),
+    ibs_simples: num(tag(sn, "vIBSSN")),
+  };
 }
 
 // NF-e: ICMS da nota em <total><ICMSTot> (NFE-22-A). valor_mercadoria = vProd + vFrete + vSeg + vOutro − vDesc,
@@ -140,6 +160,9 @@ export function montarNfe(n: Record<string, any>) {
     base_cbs: v.base,
     valor_cbs: v.cbs,
     valor_ibs: v.ibs,
+    // NFE-23-A: IBS/CBS do Simples Nacional (gTribSN), à parte; null = a nota não traz.
+    valor_cbs_simples: v.cbs_simples,
+    valor_ibs_simples: v.ibs_simples,
     ...icms,
     // NF-e: o Hub não acompanha o cancelamento no fisco (PLANO-NFE, regra 2): null = não se sabe.
     cancelada: null,

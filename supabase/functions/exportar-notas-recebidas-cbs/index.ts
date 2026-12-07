@@ -1,7 +1,9 @@
 // =====================================================================
-// Edge Function: exportar-notas-recebidas-cbs   (COMPRAS · janela de leitura)   v1
+// Edge Function: exportar-notas-recebidas-cbs   (COMPRAS · janela de leitura)   v3
 // PLANO-NFE.md — NFE-22. Pedido do Pedro em 16/11/2026 ("arrume todos": no Cockpit CBS, a compra que está no
 // Hub com CBS destacada e sem crédito na Receita tem de aparecer como "Sem crédito").
+// v2 (NFE-22-A): ICMS da NF-e. v3 (NFE-23-A): IBS/CBS do Simples Nacional (gTribSN, NT 2026.005) à parte, em
+// valor_cbs_simples / valor_ibs_simples; valor_cbs e valor_ibs não mudam.
 // =====================================================================
 // Janela SÓ DE LEITURA para o Cockpit CBS (projeto cbs-api) buscar as NOTAS RECEBIDAS:
 //   - NF-e de produto (compras_nfe, entrada pela Riosoft/Arqimport);
@@ -24,7 +26,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { chaveConfere, lerPedido, montarNfe, montarNfse } from "./logica.ts";
 
-const VERSAO = "v2-2026-11-28"; // v2: ICMS da NF-e (NFE-22-A)
+const VERSAO = "v3-2026-12-07"; // v2: ICMS da NF-e (NFE-22-A); v3: IBS/CBS do Simples Nacional (NFE-23-A)
 const JOB_NAME = "exportar-notas-cbs";
 
 const COLS_NFE =
