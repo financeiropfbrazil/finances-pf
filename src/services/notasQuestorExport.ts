@@ -87,6 +87,7 @@ const ROTULO_ORIGEM: Record<OrigemClasse, string> = {
 const ROTULO_ALVO: Record<string, string> = {
   lancada_nfse: "Lançada",
   lancada_outra_especie: "Lançada em outra espécie",
+  lancada_sem_titulo: "Lançada sem título no financeiro",
   nao_lancada: "Não lançada",
   sem_dado_alvo: "Sem dado do Alvo",
 };

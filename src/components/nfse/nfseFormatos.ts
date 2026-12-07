@@ -40,11 +40,19 @@ export const formatBytes = (n: number | null | undefined) => {
   return `${(n / 1024 / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB`;
 };
 
+/**
+ * Quando o Hub lê o contas a pagar do Alvo (fin_parcelas_pagar): job 30 às 06h40 e 12h40 e job 43 de hora em hora às :35,
+ * das 8h35 às 11h35 e das 13h35 às 18h35 — dias úteis (LR-PAG F3, PLANO-PEDIDOS). Lançamento feito depois da última
+ * leitura só aparece na seguinte.
+ */
+export const HORARIOS_LEITURA_TITULOS = "06h40, 12h40 e de hora em hora das 8h35 às 18h35, dias úteis";
+
 /** Hoje em "YYYY-MM-DD" no horário de Brasília (para comparar com datas de vencimento). */
 export const hojeBrt = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
 
 /**
- * Explica um vínculo com o Alvo que NÃO é pelo número da própria nota no mesmo CNPJ (NFSE-1.2-B e NFSE-1.18).
+ * Explica um vínculo com o Alvo que NÃO é pelo número da própria nota no mesmo CNPJ (NFSE-1.2-B, NFSE-1.18, NFSE-1.19-A e
+ * NFSE-1.19-B1).
  * null = vínculo normal (ou nenhum): nada a avisar.
  */
 export const textoVinculoAlvo = (n: {
@@ -52,6 +60,7 @@ export const textoVinculoAlvo = (n: {
   alvo_especies: string | null;
   alvo_doc_numero: string | null;
   alvo_cnpj?: string | null;
+  alvo_chave_movestq?: number | null;
   prestador_doc: string | null;
   numero: string | null;
 }): string | null => {
@@ -62,6 +71,10 @@ export const textoVinculoAlvo = (n: {
       return `Lançada no Alvo no cadastro de outra filial do prestador: CNPJ ${formatDoc(n.alvo_cnpj)} (a nota é do CNPJ ${formatDoc(n.prestador_doc)}), com o mesmo número e o mesmo valor.`;
     case "numero_sem_ano":
       return `Lançada no Alvo com o número ${n.alvo_doc_numero ?? "—"}, sem o prefixo do ano do número da nota (${n.numero ?? "—"}), no mesmo CNPJ e com o mesmo valor.`;
+    case "lancamento_sem_titulo":
+      return `Lançada no Alvo (lançamento ${n.alvo_chave_movestq ?? "—"}), mas sem título no contas a pagar: o financeiro não tem parcela desta nota para pagar. Conferir com o financeiro.`;
+    case "numero_mesmo_cadastro":
+      return `Lançada no Alvo no mesmo cadastro do fornecedor, mas com outro documento no título: ${formatDoc(n.alvo_cnpj)} (a nota é do ${formatDoc(n.prestador_doc)}), com o mesmo número e o mesmo valor.`;
     default:
       return null;
   }

@@ -36,7 +36,14 @@ import { buscarComentariosLote } from "@/services/notaComentariosService";
 import { buscarAprovacaoPedidos, buscarSugeridosNfse, pedidosDaLinha, separarPedidos } from "@/services/pedidosNotasExport";
 import { buscarTiposLanc, rotuloTipoLanc, type TipoLanc } from "@/services/alvoTipoLancService";
 import { buscarRelatorioQuestor, exportarQuestorXLSX } from "@/services/notasQuestorExport";
-import { formatCurrency, formatDate, formatDoc, formatInstanteBrt, textoVinculoAlvo } from "@/components/nfse/nfseFormatos";
+import {
+  HORARIOS_LEITURA_TITULOS,
+  formatCurrency,
+  formatDate,
+  formatDoc,
+  formatInstanteBrt,
+  textoVinculoAlvo,
+} from "@/components/nfse/nfseFormatos";
 
 const ROTULO_FISCO: Record<SituacaoFisco, string> = {
   normal: "Normal",
@@ -136,6 +143,7 @@ const ComprasNotasServico = () => {
     const ROTULO_ALVO: Record<string, string> = {
       lancada_nfse: "lançada",
       lancada_outra_especie: "lançada em outra espécie",
+      lancada_sem_titulo: "lançada sem título no financeiro",
       nao_lancada: "não lançada",
       sem_dado_alvo: "sem dado",
     };
@@ -235,7 +243,7 @@ const ComprasNotasServico = () => {
   };
 
   const alvoBadge = (r: NfseRecebida) => {
-    // Vínculo por outro caminho que não o número no mesmo CNPJ (citado na nota, outra filial, sem o ano): "*" + dica
+    // Vínculo por outro caminho que não o número no mesmo CNPJ (citado na nota, outra filial, sem o ano, mesmo cadastro): "*" + dica
     const vinculo = textoVinculoAlvo(r);
     if (r.situacao_alvo === "lancada_nfse")
       return (
@@ -252,6 +260,12 @@ const ComprasNotasServico = () => {
         >
           Lançada como {r.alvo_especies || "outra espécie"}
           {vinculo ? "*" : ""}
+        </Badge>
+      );
+    if (r.situacao_alvo === "lancada_sem_titulo")
+      return (
+        <Badge variant="outline" className="text-[10px] border-warning text-warning" title={vinculo ?? undefined}>
+          Lançada sem título{r.alvo_data_entrada ? ` ${formatDate(r.alvo_data_entrada)}` : ""}
         </Badge>
       );
     if (r.situacao_alvo === "sem_dado_alvo")
@@ -316,6 +330,14 @@ const ComprasNotasServico = () => {
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <span className="text-[11px] text-muted-foreground" title="Última leitura do ambiente nacional (horário de Brasília)">
             Notas do ADN lidas até {formatInstanteBrt(dados?.atualizado_em)}
+          </span>
+          {/* NFSE-1.19-C: a coluna "No Alvo" é tão nova quanto a última leitura do Alvo — sem a hora, atraso parecia erro */}
+          <span
+            className="text-[11px] text-muted-foreground"
+            title={`A coluna "No Alvo" vem do contas a pagar do Alvo, lido às ${HORARIOS_LEITURA_TITULOS}. Lançamento feito depois da última leitura ainda aparece como não lançado.`}
+          >
+            Alvo: contas a pagar lido em {formatInstanteBrt(dados?.titulos_lidos_em)} · último lançamento lido em{" "}
+            {formatInstanteBrt(dados?.lancamentos_lidos_em)}
           </span>
           <Button
             variant="outline"
@@ -399,6 +421,7 @@ const ComprasNotasServico = () => {
             <SelectItem value="todas">No Alvo: todas</SelectItem>
             <SelectItem value="lancada_nfse">No Alvo: lançada</SelectItem>
             <SelectItem value="lancada_outra_especie">No Alvo: lançada em outra espécie</SelectItem>
+            <SelectItem value="lancada_sem_titulo">No Alvo: lançada sem título no financeiro</SelectItem>
             <SelectItem value="nao_lancada">No Alvo: não lançada</SelectItem>
             <SelectItem value="sem_dado_alvo">No Alvo: sem dado (nota antiga)</SelectItem>
           </SelectContent>
@@ -406,8 +429,9 @@ const ComprasNotasServico = () => {
       </div>
       <p className="text-[11px] text-muted-foreground -mt-4">
         No fisco: o que o ambiente nacional diz da nota (eventos de cancelamento e substituição). No Alvo: título da
-        nota no contas a pagar do Alvo (CNPJ do prestador + número), lido às 06h40 e às 12h40 (dias úteis) — nota
-        lançada aparece na leitura seguinte. O espelho só tem títulos com vencimento a partir de {espelhoDesde}: nota mais antiga fica
+        nota no contas a pagar do Alvo (CNPJ do prestador + número), lido às {HORARIOS_LEITURA_TITULOS} — nota
+        lançada aparece na leitura seguinte. Sem título, "Lançada sem título" quando o Alvo tem o lançamento da nota mas o
+        financeiro não. O espelho só tem títulos com vencimento a partir de {espelhoDesde}: nota mais antiga fica
         "Sem dado do Alvo".
       </p>
 

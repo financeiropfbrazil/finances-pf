@@ -58,7 +58,7 @@ Regras de conduta obrigatórias:
 ## Gateway erp-proxy (repo separado — mudanças de PDF, mappers, sync)
 
 - Vive fora deste repo; deploy no Render. Não misturar mudanças dos dois repos numa mesma tarefa.
-- Deploys que afetam o sync saem **fora das janelas do cron** (07h30 / 12h30 / 16h30 BRT, dias úteis) ou com o kill-switch do `sync_settings` acionado.
+- Deploys que afetam o sync saem **fora das janelas do cron** (07h30 / 12h30 / 16h30 BRT, dias úteis; e também fora do minuto **:20** entre 07h20 e 20h20 — Vendas, job 37 — e do **:40** entre 07h40 e 19h40 — Contratos, job 47; e das 02h00–02h15, varreduras de Vendas) ou com o kill-switch do `sync_settings` acionado. Antes de dar horário a alguém, conferir o `cron.job` ativo: o texto dos planos envelhece.
 - Chamadas ao Alvo a partir do frontend: **sempre via gateway** (direto do navegador dá CORS). `alvoService` é browser-side.
 
 ## Armadilhas conhecidas do projeto
@@ -75,7 +75,7 @@ Regras de conduta obrigatórias:
 - `payload_alvo` na bruta **NÃO é o DocFin/Load direto** — é um wrapper `{docfin, nfe, nfse}`; todos os campos (UserInvoice, CotacaoIndice, ParcDocFinChildList...) vivem sob `payload_alvo->'docfin'`.
 - Existem DOIS formatos de `payload_alvo` no banco: na bruta intercompany é wrapper `{docfin, nfe, nfse}` (campos sob `payload_alvo->'docfin'`); em `desp_docfin_doc` o DocFin está direto na raiz (`ParcDocFinChildList` na raiz).
 - `sync_runs` tem colunas em inglês (`started_at`, `job_type='intercompany'`, `total_*`).
-- Códigos de situação do Alvo vistos até hoje: `01.001` (aberta) e `01.002` (paga); código desconhecido = tratar conservadoramente, **nunca** marcar pago automaticamente, apenas logar.
+- Códigos de situação do Alvo vistos até hoje: `01.001` (aberta), `01.002` (paga) e `02.001` (projeção em aberto — títulos espécie `CT` gerados pelas parcelas de contrato, `Projecao = Sim`; visto em 04/12/2026, PLANO-CONTRATOS §3.5); código desconhecido = tratar conservadoramente, **nunca** marcar pago automaticamente, apenas logar.
 
 ## Constantes rápidas
 
@@ -92,6 +92,8 @@ Entre 10h e 12h de 06/10/2026 o Pedro desligou no `cron.job` (`active = false`; 
 
 ##Para trabalho em Notas Fiscais de produto (NF-e, /compras/notas-fiscais), leia e mantenha PLANO-NFE.md — a entrada das notas é a Edge `receber-nfe` (Riosoft/Arqimport, chave de serviço): não mexer nela; nada por certificado digital (ordem do Pedro, 30/10/2026).
 
-##Para trabalho em Vendas (NF de saída, /vendas/notas — espelho das notas que a P&F emite no Alvo), leia e mantenha PLANO-VENDAS.md — a entrada é a Edge `sync-nf-saida-cron` (cron 37, 3×/dia útil); a tela lê só pelas RPCs `vendas_*` (gate `vendas.notas.access`).
+##Para trabalho em Vendas (NF de saída, /vendas/notas — espelho das notas que a P&F emite no Alvo), leia e mantenha PLANO-VENDAS.md — a entrada é a Edge `sync-nf-saida-cron` (cron 37, de hora em hora aos :20, 07h20–20h20 BRT, dias úteis — conferido em `cron.job` em 04/12/2026; o nome "3x-dia" ficou antigo — + varreduras 38–41 às 02h00–02h15 BRT); a tela lê só pelas RPCs `vendas_*` (gate `vendas.notas.access`).
+
+##Para trabalho em Contratos (/contratos/lista — espelho dos contratos do módulo CT do Alvo, só leitura), leia e mantenha PLANO-CONTRATOS.md — a entrada é a Edge `sync-contratos-cron` (job 47, de hora em hora aos :40, 07h40–19h40 BRT, dias úteis; disparo `call_sync_contratos_cron`, kill-switch `sync_settings` `sync-contratos`); a tela lê só pelas RPCs `contratos_listar` / `contrato_detalhe` (gate `contratos.access`, papel Gestor de Contratos). 🔴 No Alvo, **`Contrato/Delete` é GET** — nunca liberar na whitelist do erp-proxy e cuidado no Laboratório de API (conexão direta, sem whitelist). `Contrato/Load` de número inexistente devolve **HTTP 200 com contrato em branco** (`Numero: ""`), não 412. O Alvo engasga (`Default_CommandTimeout`) quando duas rotinas batem ao mesmo tempo — por isso Contratos não roda no :20 de Vendas.
 
 ##Para trabalho no módulo de Ordem de Produção (OP), leia e mantenha PLANO-OP.md — leia integralmente no início de toda sessão do módulo, atualize o status ao concluir cada tarefa e registre achados no diário (seção 7). O plano é autocontido: protocolo, modelo de dados, tarefas e decisões vivem lá.

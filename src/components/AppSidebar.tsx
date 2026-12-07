@@ -31,6 +31,7 @@ import {
   Factory,
   PackageSearch,
   DoorOpen,
+  FileSignature,
 } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { NavLink } from "@/components/NavLink";
@@ -96,6 +97,10 @@ const routePermMap: Record<string, string> = {
 
 // Vendas (PLANO-VENDAS VND-7): substitui a "Receita de Vendas" antiga (/sales, tabela vazia).
 const vendasSubItems = [{ label: "Notas de Saída", url: "/vendas/notas", icon: FileText }];
+
+// Contratos (PLANO-CONTRATOS CT-6): espelho do módulo CT do Alvo, só leitura. Gate próprio
+// `contratos.access` (papel Gestor de Contratos) — não depende de Suprimentos.
+const contratosSubItems = [{ label: "Lista de Contratos", url: "/contratos/lista", icon: ClipboardList }];
 
 const inventorySubItems = [{ label: "Importação de Produtos", url: "/inventory/import", icon: Upload }];
 
@@ -197,6 +202,7 @@ export function AppSidebar() {
   const isIntercompanyActive = location.pathname.startsWith("/intercompany");
   const isDespesasActive = location.pathname.startsWith("/despesas");
   const isVendasActive = location.pathname.startsWith("/vendas");
+  const isContratosActive = location.pathname.startsWith("/contratos");
   const isFerramentasActive = location.pathname.startsWith("/ferramentas");
 
   // ── ORDEM DA SIDEBAR (REC-1.8) ────────────────────────────────────────────
@@ -279,6 +285,8 @@ export function AppSidebar() {
   add("suprimentos", hasAccess("suprimentos_requisicoes"), () =>
     renderSuprimentosGroup(t, isSuprimentosActive, hasAccess, { "/suprimentos/aprovacoes": aprovacoesPendentes }),
   );
+  // Contratos logo abaixo de Suprimentos (decisão do Pedro, 04/12/2026): contrato de serviço é compra de serviço.
+  add("contratos", hasAccess("contratos.access"), () => renderContratosGroup(t, isContratosActive));
   // "Email NF-e" saiu em 10/11/2026 (PLANO-NFE NFE-S2): parada desde 14/05.
   add("recebimento", isAdmin, () => renderRecebimentoGroup(t, isRecebimentoActive));
   add("estoques", hasAccess("inventory"), () => renderInventoryGroup(t, isInventoryActive));
@@ -612,6 +620,44 @@ function renderProducaoGroup(t: any, isActive: boolean, hasAccess: (perm: string
         <CollapsibleContent>
           <SidebarMenuSub>
             {subItens.map((sub) => (
+              <SidebarMenuSubItem key={sub.url}>
+                <SidebarMenuSubButton asChild>
+                  <NavLink
+                    to={sub.url}
+                    className="flex items-center gap-2.5 rounded-md px-3 py-1.5 text-xs text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                    activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                  >
+                    <sub.icon className="h-3.5 w-3.5 shrink-0" />
+                    <span>{sub.label}</span>
+                  </NavLink>
+                </SidebarMenuSubButton>
+              </SidebarMenuSubItem>
+            ))}
+          </SidebarMenuSub>
+        </CollapsibleContent>
+      </SidebarMenuItem>
+    </Collapsible>
+  );
+}
+
+function renderContratosGroup(_t: unknown, isActive: boolean) {
+  return (
+    <Collapsible defaultOpen={isActive} className="group/collapsible-contratos">
+      <SidebarMenuItem>
+        <CollapsibleTrigger asChild>
+          <SidebarMenuButton
+            className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground ${
+              isActive ? "bg-sidebar-accent text-sidebar-primary font-medium" : ""
+            }`}
+          >
+            <FileSignature className="h-4 w-4 shrink-0" />
+            <span className="flex-1 text-left">Contratos</span>
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=closed]/collapsible-contratos:rotate-[-90deg]" />
+          </SidebarMenuButton>
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <SidebarMenuSub>
+            {contratosSubItems.map((sub) => (
               <SidebarMenuSubItem key={sub.url}>
                 <SidebarMenuSubButton asChild>
                   <NavLink

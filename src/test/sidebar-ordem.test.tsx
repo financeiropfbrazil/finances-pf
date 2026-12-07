@@ -96,6 +96,7 @@ const ORDEM_ESPERADA = [
   "nav.dashboard",
   // cadeia física: comprar → receber → estocar → produzir
   "Suprimentos",
+  "Contratos", // CT-6 (04/12/2026): grupo próprio logo abaixo de Suprimentos (contrato de serviço é compra de serviço)
   "Recebimento",
   "nav.inventory",
   "Produção",
@@ -126,8 +127,8 @@ describe("AppSidebar — ordem", () => {
     expect(montar()).toEqual(ORDEM_ESPERADA);
   });
 
-  it("tem 22 entradas de topo (o “Email NF-e” saiu em 10/11/2026)", () => {
-    expect(montar()).toHaveLength(22);
+  it("tem 23 entradas de topo (o “Email NF-e” saiu em 10/11/2026; “Contratos” entrou em 04/12/2026)", () => {
+    expect(montar()).toHaveLength(23);
   });
 });
 
@@ -154,6 +155,7 @@ describe("AppSidebar — gates", () => {
       ["cash", ["nav.cash"]],
       ["receivables", ["nav.receivables"]],
       ["vendas.notas.access", ["Vendas"]], // VND-7: antes "sales" (Receita de Vendas, tabela vazia)
+      ["contratos.access", ["Contratos"]], // CT-6: gate próprio, não depende de Suprimentos
       ["commodatum", ["nav.commodatum"]],
       // `nf_entrada` era a do "Email NF-e" (saiu em 10/11/2026): sozinha não mostra mais nada.
       ["nf_entrada", []],

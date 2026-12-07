@@ -94,6 +94,11 @@ verify_jwt = false
 [functions.sync-nf-saida-cron]
 verify_jwt = false
 
+# sync-contratos-cron (PLANO-CONTRATOS, CT-3): reachable sem JWT — o cron/pg_net não manda JWT.
+# A auth real é o x-cron-secret dentro da função.
+[functions.sync-contratos-cron]
+verify_jwt = false
+
 # exportar-notas-balancete (PLANO-VENDAS, VND-9): o Balancete P&F chama sem JWT do Hub.
 # A auth real é o x-api-key (segredo BALANCETE_EXPORT_KEY) dentro da função.
 [functions.exportar-notas-balancete]
@@ -112,4 +117,9 @@ verify_jwt = false
 # exportar-notas-recebidas-cbs (PLANO-NFE, NFE-22): o Cockpit CBS (projeto cbs-api) chama sem JWT do Hub.
 # A auth real é o x-api-key (o mesmo segredo CBS_EXPORT_KEY da VND-10) dentro da função.
 [functions.exportar-notas-recebidas-cbs]
+verify_jwt = false
+
+# entregar-boleto-nfse (PLANO-NFSE, NFSE-1.20 — porta do boleto do Klaus): chamada pelo servidor dos agentes, sem
+# JWT. A auth real é o gate x-api-key = KLAUS_BOLETO_KEY na função (sem o segredo, a porta fica fechada).
+[functions.entregar-boleto-nfse]
 verify_jwt = false

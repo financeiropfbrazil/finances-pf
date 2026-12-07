@@ -301,7 +301,7 @@ const REGRAS: [string, string][] = [
   ["Tipo de lançamento", "CodigoTipoLanc do cabeçalho do MovEstq no Alvo (o item pode ter outro; aqui vale o do cabeçalho). A descrição vem do catálogo do Hub e cobre só parte dos códigos — o Alvo não manda o nome do tipo no MovEstq."],
   ["Data da digitação", "Data e hora em que a nota foi digitada no Alvo (horário de Brasília). Vazia quando o Hub ainda não leu o MovEstq da nota — o Hub lê o MovEstq de todo título novo desde 16/10/2026; antes disso a cobertura é parcial."],
   ["Anexos", "PDF da nota (DANFE na NF-e) e PDF do boleto anexados no Hub. Desde 16/11/2026 cada etapa aceita até 5 arquivos (ex.: um boleto por parcela): \"1º anexado em/por\" é o primeiro arquivo ainda ativo e \"(qtd)\" quantos arquivos a etapa tem hoje (0 = nenhum). Existem desde 20/10/2026 (NFS-e) e 30/10/2026 (NF-e)."],
-  ["DocFin", "Título da nota no contas a pagar do Alvo, lido às 06h40 e 12h40 (dias úteis). Parcela paga = paga com movimento bancário ou quitada por adiantamento."],
+  ["DocFin", "Título da nota no contas a pagar do Alvo, lido às 06h40, 12h40 e de hora em hora das 8h35 às 18h35 (dias úteis). Parcela paga = paga com movimento bancário ou quitada por adiantamento."],
   ["Próximo vencimento", "O menor vencimento (do fornecedor) entre as parcelas em aberto."],
   ["Pago em", "A data de pagamento mais recente entre as parcelas pagas."],
   ["Situação do pagamento", "Pago (todas) · Vencido (alguma em aberto com vencimento passado) · Parcial · Em aberto. Vazio = sem título no Alvo."],

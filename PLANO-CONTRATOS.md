@@ -1,0 +1,346 @@
+# PLANO-CONTRATOS — espelho dos Contratos do Alvo (módulo CT) no Hub
+
+Aberto em 04/12/2026, a partir da conversa de descoberta com o Pedro. Projeto Supabase `hbtggrbauguukewiknew`.
+Molde: **PLANO-VENDAS** (lista do Alvo como índice + `Load` por registro → espelho no Hub → tela só por RPC com gate).
+Escrita no banco, no erp-proxy e em agendamento **só sob os prompts abaixo e com OK do Pedro**. Nenhum prompt CT-1+
+foi executado.
+
+## 0. Status dos prompts
+
+| ID | Tarefa | Onde | Status |
+|---|---|---|---|
+| CT-0 | Descoberta: endpoints, JSON, aprovação, financeiro, lista (só leitura) | Alvo (Lab/API) | **concluído 04/12/2026** (§3) |
+| CT-1 | Whitelist de leitura no `/alvo/passthrough`: `Contrato/GetListForComponents` + `Contrato/Load` | repo `erp-proxy` | **concluído 04/12/2026** — Pedro editou à mão; deploy no Render do commit `3c529ce`; teste pelo gateway: Load 200, lista 200 (36), canário 200 (§8) |
+| CT-2 | Tabela do espelho + `sync_runs.job_type` + RLS (SQL aplicar / verificar / rollback) | banco | **concluído 04/12/2026** — aplicado às 13h26 BRT (migration `ct_2_contratos`, ordem do Pedro); conferência em produção 14/14; espelho vazio até o CT-4 (§4.2, §8) |
+| CT-3 | Edge `sync-contratos-cron` (lista + Load, guarda de âncora, ausência confirmada, kill-switch) — **sem** ligar agendamento | Supabase Edge | **concluído 04/12/2026** — código testado (16 testes + integração com o SQL real) e **deployado** às 13h49 BRT (v1, ordem do Pedro); sonda sem segredo → 401; **ainda não executado** (§4.1.2, §8) |
+| CT-4 | Carga inicial (36 contratos) + conferência com a lista do Alvo e com o 017/060 campo a campo | banco | **concluído 04/12/2026** — função de disparo `call_sync_contratos_cron` criada; 3 execuções manuais (lista 36 novos · detalhe 36 versões · rotina 36 iguais / 0 relidos), 0 erros; cópia = lista do Alvo, contrato a contrato (§8) |
+| CT-5 | Permissão `contratos.access`, papel **Gestor de Contratos**, RPCs `contratos_*` com gate; teste com usuário sem `is_admin` | banco | **concluído 04/12/2026** — aplicado às 14h24 BRT (migration `ct_5_contratos_tela`, ordem do Pedro); conferência 10/10; teste em produção com usuário sem `is_admin`: sem papel 42501, com papel lê os 36 (§4.3.1, §8) |
+| CT-6 | Tela: grupo **Contratos** › **Lista de Contratos** + modal (§5) | finances-pf | **publicado 04/12/2026** — no `main` e publicado no Lovable pelo Pedro; papel atribuído a Hugo e Mirlene; **falta só o teste deles na tela** (§4.4, §8) |
+| CT-7 | Agendamento do sync — **só com ordem expressa do Pedro** (crons desligados desde 06/10/2026) | banco | **ligado 04/12/2026** (ordem do Pedro) — job 47 `sync-contratos-horario`, `40 10-22 * * 1-5` UTC = de hora em hora aos :40, 07h40–19h40 BRT, dias úteis (§8) |
+
+Regra herdada do CLAUDE.md: **não misturar repos numa mesma tarefa** — o CT-1 (erp-proxy) é tarefa à parte.
+
+## 1. Objetivo e escopo
+
+Dar ao Hub uma **Lista de Contratos** (só leitura) espelhando o módulo de Contratos do Alvo, com detalhe em modal.
+**Fora do escopo:** criar, alterar, aprovar ou excluir contrato pelo Hub; situação de pagamento das parcelas (fase 2);
+aviso de vigência encerrada (§7, a analisar).
+
+## 2. Decisões do Pedro (04/12/2026)
+
+1. Grupo próprio **Contratos** na sidebar, **logo abaixo de Suprimentos** (bloco "comprar": contrato de serviço é compra
+   de serviço). URL própria `/contratos/...`.
+2. Papel próprio **Gestor de Contratos**, permissão própria (RBAC) — não depende de `suprimentos_requisicoes`.
+3. Primeiro subitem: **Lista de Contratos** — tabela em ordem **decrescente pelo número do Alvo**, filtros com seletor
+   de data, clique abre **modal próprio** com o detalhe (§5).
+4. Filtro de período De/Até com seletor **"Filtrar por: Data do contrato (padrão) | Vigência"**. Vigência = contratos
+   **vigentes em algum momento do período** (sobreposição de intervalos), não "começou no período".
+5. Fonte dos dados: **espelho (cópia) no Hub**, lista e modal lidos da cópia, com "Lido do Alvo em …".
+6. Aviso de "vigência encerrada": **ainda não** — analisar com calma (§7).
+7. **Fim da vigência = data de prorrogação** (`DataProrrogacaoVigencia`; se vazia, `DataFinalVigencia`) no filtro
+   "Vigência" (04/12/2026, resolve P2).
+8. **Atualizar o cache de entidades** para o modal ter o nome da entidade (04/12/2026, resolve P8).
+
+## 3. Achados do CT-0 (com evidência — tudo leitura, nada gravado)
+
+### 3.1 Endpoints (swagger do Alvo: `GET https://pef.it4you.inf.br/swagger/docs/V1`, 3,4 MB, 1.509 rotas)
+
+| Endpoint | Método | Assinatura / uso | Status |
+|---|---|---|---|
+| `Contrato/Load` | GET | `?codigoEmpresaFilial=1.01&numero=000000017&loadChild=All&loadOneToOne=All` — `numero` com **9 dígitos** | **PROVADO** |
+| `Contrato/GetListForComponents` | POST | envelope abaixo — **não está no swagger**, mas responde | **PROVADO** |
+| `Contrato/SavePartial?action=Insert` / `?action=Update` | POST | rota que a **tela** do Alvo usa para gravar (captura do Pedro, §3.6) — não está no swagger | só registro |
+| `Contrato/InserirAlterarContrato` | POST | rota de escrita do swagger — **não** é a que a tela usa | não testado |
+| 🔴 `Contrato/Delete` | **GET** | `?codigoEmpresaFilial=&numero=` — **exclui com GET** | **nunca** whitelistar; cuidado no Lab |
+| `Contrato/DeleteList`, `AlteraMontanteContrato`, `AdicionarEntidadeContrato`… | POST | escrita | nunca whitelistar |
+| `Contrato/GetAssinaturasContrato`, `ReceiveClicksignWebhook` | GET / POST | integração Clicksign (vazia nos contratos lidos) | não testado |
+| `OrdServ/GetContratos?codigoEntidade=` | GET | contratos por entidade | não testado |
+| `DocFin/Load` | GET | `?codigoEmpresaFilial=1.01&chave=31859&loadChild=All&loadOneToOne=All` | **PROVADO** |
+
+Envelope do `GetListForComponents` (molde do `alvoProdutoService` / `notaFiscal`):
+```json
+{"FormName":"contrato","ClassInput":"Contrato","ControllerForm":"contrato","TypeObject":"tabForm",
+ "Filter":"( CodigoEmpresaFilial == '1.01' )","Input":"gridTableContrato","IsGroupBy":false,
+ "Order":"Numero DESC","PageIndex":1,"PageSize":500,"Shortcut":"contrato","Type":"GridTable"}
+```
+
+### 3.2 `Contrato/Load`
+
+- **`loadParent` é ignorado.** Testado com `All` e com nomes explícitos (`EntidadeObject`, `TipoContratoObject`): os
+  objetos-pai nunca vêm. JSON completo = `loadChild=All&loadOneToOne=All`. Sem `loadChild`, as listas filhas não vêm.
+- 🔴 **Número inexistente → HTTP 200 com contrato EM BRANCO** (`"Numero":""`, datas = hoje, 282 chaves). Não é 412.
+  Âncora obrigatória: `Numero` presente, não-vazio e igual ao pedido (GUIA-OPERACIONAL §4.4, "200 não é sucesso").
+- 25 listas filhas possíveis; com valor nos contratos lidos: `ItemContratoChildList`, `ContratoClasseRecDespChildList`
+  (com `RateioContratoChildList`), `ParcPagContratoChildList`, `ContratoEntidadeChildList`, `VersaoContratoChildList`,
+  `ContratoHistStatusChildList`, `HistContratoChildList`, `VendContratoChildList`. One-to-one: `Contrato1Object`.
+
+### 3.3 Lista (`GetListForComponents`, 04/12/2026)
+
+- **36 contratos**, números **000000017 → 000000060**, ~10 s para a lista inteira (uma página de 500).
+- Lacunas: **37, 42, 43, 46, 53, 54, 56, 58**. O `Load` do 058 devolve contrato em branco ⇒ **excluído** no Alvo.
+- Todos `PAG`, tipo `001` (Prestação de Serviço), moeda `0000001` (BRL). Status: **30 Ativo, 4 Proposta, 1 Em Espera,
+  1 Cancelado**. `Data` de 04/08/2026 a 04/12/2026. 31 entidades distintas. `ValorAditivo` e `ValorReal` = 0 nos 36.
+- 60 campos por linha, **sem listas filhas e SEM** `Contrato1Object.Nome` (Descrição), `Observacao` (Objeto) e nome
+  da entidade ⇒ a lista sozinha não monta a tela; precisa do `Load` de cada contrato (motivo da decisão 5).
+
+### 3.4 Aprovação (lida do 000000017)
+
+Fluxo: **Proposta → Em Espera** (envio) → aprovações → **Ativo**. Reprovação em qualquer ponto volta a **Proposta**, com
+motivo, e o ciclo recomeça. Aprovadores vistos: FLAVIO.DIAS → HUGO.MAFFEI → FERNANDO.OLIVEIRA (na 1ª rodada o Hugo
+reprovou antes do Flávio aprovar — a ordem pode não ser rígida). As transições de aprovação/reprovação são gravadas
+pelo usuário de sistema `RIOSOFT`; **o nome do aprovador só existe no texto** do `HistContratoChildList`
+("Aprovação de Contrato - FLAVIO.DIAS"; "Usuário 1ª Reprovação: HUGO.MAFFEI … Motivo Reprovação: …").
+O valor gravado é **`Em Espera`** (E maiúsculo). Regra informada pelo Pedro: **só se altera contrato antes de aprovado**.
+
+🔴 **Campos que parecem de aprovação e NÃO servem** (mesma família de armadilha "livro × espelho" do CLAUDE.md):
+
+| Campo | Por que não serve |
+|---|---|
+| `DataAprovacao` | **null num contrato aprovado** (o campo "Aprovação" da tela também fica vazio) |
+| `ContratoUserFieldsObject.UserProximoAprovador` | não é limpo após a última aprovação (017 Ativo mostra FERNANDO.OLIVEIRA) — só vale com status `Em Espera` |
+| `VersaoContratoChildList[].Status` | "Proposta" num contrato Ativo |
+| `ItemContratoChildList[].Status` | troca sozinho (Insert gravou "Ativo", o Update da tela voltou para "Proposta") |
+| `ContratoHistStatusChildList` `DataInicial`/`DataFinal`/`QuantidadeDias` | incoerentes (final antes do inicial, dias = -35) — usar só `Status`, `DataHoraStatus`, `CodigoUsuario` |
+
+Serve: `Status` do cabeçalho (fato), `ContratoHistStatusChildList` (quem/quando), `HistContratoChildList` (texto).
+
+### 3.5 Financeiro: parcela → DocFin (lido do 000000017)
+
+- 12 parcelas → 12 DocFin, chaves **31859–31870**, espécie **`CT`**, número **`000000017-1` … `-12`**, classe e rateio
+  herdados do contrato (16.01; 10% / 90%).
+- Vínculo nos dois sentidos: `ParcPagContrato.ChaveDocFin` ↔ `DocFin.NumeroContrato` + `SequenciaParcPagContrato`
+  (+ `StatusContrato`).
+- Todos **`Projecao: "Sim"`** ⇒ fora do módulo Despesas por construção (filtro `Projecao='Não'`, PLANO-DESPESAS).
+- 🔴 Situação **`02.001`** — código **novo** (o CLAUDE.md só conhece `01.001` e `01.002`). Tratar conservadoramente.
+- Gerados em **10/09/2026 17:22–17:23** por `RIOSOFT` ("Integração do contrato nº …"), quatro semanas **depois** da
+  aprovação final (12/08) e depois do vencimento da parcela 1 (02/09). O Pedro confirma que vêm das parcelas do módulo
+  CT; o gatilho da data ainda é desconhecido.
+- Nenhum pago: `ValorPago` 0 nos 12 (inclusive set/out/nov vencidas). No contrato, `ValorExecutado`/`ValorReal` = 0.
+- ⚠ `ParcPagContrato.ValorSaldo` **não é o saldo da parcela**: é o saldo corrido do contrato antes dela
+  (135.000, 123.750, …).
+
+### 3.6 Escrita pela tela (captura do Pedro, contrato de teste 000000060, 04/12/2026) — só registro
+
+- Insert: `Numero: ""` + `GeracaoCodigoAtiva: true` ⇒ o Alvo numera. Placeholders **mistos** nas filhas: `-1` em
+  `ContratoClasseRecDesp`/`Rateio`, `""` em `ContratoEntidade`, `"1.01"` + `""` no item. Copiar, não normalizar.
+- Update é **merge**: filha enviada só com a chave preserva a linha; filha com `NumeroContrato: ""` é linha nova.
+- 🔴 **`null` enviado no Update é gravado**: `FormaAjuste` era "Fixa" após o Insert; a tela mandou `null` no Update e o
+  `Load` mostra `null`. No Insert, o `null` virou o padrão.
+- `CodigoUsuario` grava o usuário logado (escrita futura pelo Hub gravaria o usuário do token de integração).
+- O 000000060 continua no Alvo como **Proposta** (R$ 10.000, entidade 0000003). Apagar **pela tela do Alvo**.
+
+### 3.7 De-para tela do Alvo → JSON
+
+| Tela | JSON |
+|---|---|
+| Descrição | `Contrato1Object.Nome` |
+| Objeto | `Observacao` |
+| Aprovação | `DataAprovacao` (vazio mesmo aprovado) |
+| Status | `Status` |
+| Arquivo do contrato | `Contrato1Object.ArquivosContrato` (caminho no Alvo; rota de download não descoberta) |
+
+### 3.8 Alvo lento no minuto :20 (medido em 04/12/2026, no CT-2)
+
+- Às **12h19–12h20 BRT** o `Contrato/Load` do 017 e a lista responderam
+  `{"ClassName":"Riosoft.Framework.Util.Classes.BrokenRulesException","Message":"Default_CommandTimeout",…}` — sem a
+  chave `Numero`. Às 12h49, as mesmas chamadas responderam normalmente (5–9 s).
+- O minuto :20 é o da rotina de Vendas: job 37 `sync-nf-saida-3x-dia` = `20 10-23 * * 1-5` UTC, ou seja **de hora em
+  hora, 07h20–20h20 BRT, dias úteis** (o nome "3x-dia" ficou antigo), e varreduras (jobs 38–41) às 02h00–02h15 BRT
+  todos os dias. Indício forte de que o Alvo engasga com duas rotinas ao mesmo tempo.
+- Consequência: a rotina de Contratos **não** roda no :20; e o envelope de erro tem de ser tratado como falha
+  temporária (§4.1.1), nunca como "contrato excluído".
+
+## 4. Desenho (nada aplicado; §4.2 já com scripts testados localmente)
+
+### 4.1 Rotina (CT-3), molde `sync-nf-saida-cron`
+
+- Acesso ao Alvo pelo erp-proxy `/alvo/passthrough` com `X-System-Secret` (whitelist do CT-1).
+- Passo 1: `GetListForComponents` (índice). Passo 2: `Load` de cada contrato (36 × ~2 s).
+- Guarda de âncora no `Load` (§3.2). Resposta em branco ou fora do padrão **não sobrescreve** a cópia.
+- Contrato que sai da lista: só marca `ausente_desde` depois de confirmar com `Load` em branco (lição dos 7 pedidos
+  vivos marcados como excluídos no módulo de Suprimentos). Na tela: "Excluído no Alvo", nunca sumiço silencioso.
+- `sync_runs`: **ler a constraint `sync_runs_job_type_check` antes** (lição do VND-4) e incluir o tipo novo.
+- Kill-switch em `sync_settings`. Agendamento só no CT-7.
+- **Regras já fixadas pelas RPCs do CT-2 (a Edge só precisa respeitá-las):**
+  - mandar a lista **COMPLETA** (todas as páginas juntas) numa chamada só de `contratos_registrar_lista`;
+  - para cada contrato `pendente`, chamar `contratos_gravar_detalhe` com o corpo do `Load` como veio; se der erro
+    (timeout do Alvo, contradição, outro contrato), chamar `contratos_registrar_falha` com a mensagem;
+  - **nunca** rodar no minuto :20 (rotina de Vendas, §3.8).
+
+### 4.1.1 Três respostas do `Contrato/Load` (medidas em 04/12/2026) e o que a cópia faz
+
+| Resposta | Como reconhecer | Cópia |
+|---|---|---|
+| Contrato | `Numero` preenchido e igual ao pedido | grava (versão nova só se o hash mudou) |
+| Em branco (HTTP 200) | `Numero = ""`, objeto com 282 chaves | exclusão **só** se o contrato também saiu da lista (`fora_da_lista_desde`); senão erro, nada marcado |
+| Erro do Alvo | sem a chave `Numero` (ex.: `BrokenRulesException` `"Default_CommandTimeout"`) | erro → `contratos_registrar_falha` (15 min, 1 h, 6 h, 24 h; 5ª = estacionado) |
+
+### 4.1.2 Edge `sync-contratos-cron` (CT-3) — `supabase/functions/sync-contratos-cron/`
+
+- **Arquivos:** `index.ts` (auth `x-cron-secret`, janela, kill-switch, `sync_runs`, gateway e banco reais), `logica.ts`
+  (passos sem rede, dependências injetadas), `logica.test.ts` (16 testes). `supabase/config.toml`:
+  `[functions.sync-contratos-cron] verify_jwt = false`. Carimbo em `sync_runs.observacao`: `edge v1-2026-12-04`.
+- **Modos** (`body.modo`): `rotina` (padrão: lista + detalhe) · `lista` · `detalhe` · `contratos` (relê até 20 que
+  **já** estão no espelho; contrato novo só entra pela lista completa).
+- **Padrões:** página de 500, até 5 páginas, até 60 detalhes, 2 `Load` em paralelo, watchdog 110 s. Ajustes:
+  `page_size` (1–500), `max_paginas` (1–20), `max_detalhes` (0–200), `forcar_janela`.
+- **Proteções:** só a lista **completa e limpa** vai ao banco (erro, não-array, outra filial, sem número, lista vazia
+  ou limite de páginas ⇒ nada gravado); páginas juntadas sem duplicata; as três respostas do `Load` (§4.1.1)
+  classificadas antes de gravar (erro do Alvo e contrato trocado nem chegam à gravação); falha não derruba a rodada;
+  **não começa entre :18 e :24** (rotina de Vendas, §3.8) — grava em `sync_runs` o motivo; kill-switch
+  `sync-contratos`; `p_aceitar_ausencias` nunca é `true` pela Edge.
+- **Testes:** `deno test supabase/functions/sync-contratos-cron/logica.test.ts` → 16/16. Integração (Postgres 16 local,
+  CT-2 aplicado, `service_role`, lógica real + JSON real do Alvo): carga 36 → 35 gravados + 059 com
+  `Default_CommandTimeout` em espera; 2ª rodada sem mudança; 060 excluído; lista truncada recusada pelo anti-wipe.
+- **Disparo (CT-4/CT-7):** função `call_sync_contratos_cron(text, jsonb)` no molde da `call_sync_nf_saida_cron`
+  (`SECURITY DEFINER`, segredo `sync_compras_cron_secret` do Vault, `net.http_post`, timeout 150 s) — **criar com
+  `revoke` de anon e authenticated** (não repetir o BL-27).
+
+### 4.2 Tabela (CT-2) — `sql/CT-2-contratos.sql` (+ `-verificar.sql`, `-rollback.sql`)
+
+Molde `sql/VND-3-nf-saida.sql`, enxugado (36 contratos, tela só de leitura):
+
+- **`contratos`** — cabeçalho. LIVRO: status, PAG/REC, tipo, data do contrato, entidade, moeda, valores inicial /
+  aditivo / atual / total, início / fim / prorrogação da vigência, tipo de vigência, dia base, integração e, **só do
+  detalhe**, descrição (`Contrato1Object.Nome`), objeto (`Observacao`), renovação, período de vencimento, condição de
+  pagamento, cadastrado por. ESPELHO: hash da linha da lista e do detalhe, versão, fila (`pendente` / `carregado` /
+  `erro` / `estacionado`), tentativas, leituras, `fora_da_lista_desde`, `ausente_desde`, `situacao_hub`
+  (`no_alvo` / `excluido_no_alvo`). Identidade: (empresa/filial, número do Alvo).
+- **`contratos_versao`** — cada versão diferente do `Load`, inteira em `jsonb`. As filhas (itens, rateio, parcelas,
+  histórico de aprovação) **não** viram tabelas: a RPC de detalhe do CT-5 lê do `jsonb` da última versão.
+  Hash = JSON inteiro: medido em 04/12/2026 que nenhum campo do `Load` nem da lista muda entre leituras (3 leituras
+  do 017; 2 da lista de 36).
+- **RPCs da rotina** (`SECURITY DEFINER`, só `service_role`): `contratos_registrar_lista(jsonb, boolean)`,
+  `contratos_gravar_detalhe(uuid, jsonb)`, `contratos_registrar_falha(uuid, text)`. Auxiliares internas sem EXECUTE
+  para ninguém além do dono.
+- **Anti-wipe:** lista vazia recusada; se mais de max(3, 10% dos vivos) sumirem de uma vez, a lista inteira é recusada
+  (nada gravado), salvo `p_aceitar_ausencias = true` (uso manual, depois de conferir no Alvo).
+- **Linha da lista não apaga campo do detalhe** (a lista traz `Contrato1Object` com `Nome = null`).
+- **Segurança:** RLS nas duas tabelas, leitura direta só admin (`_is_admin()`); `revoke` de anon e de escrita de
+  authenticated; `revoke execute` com assinatura completa em todas as funções.
+- **Fora das tabelas novas:** acrescenta `'contratos'` ao fim do CHECK `sync_runs_job_type_check` (hoje com **16**
+  tipos: depois do VND-4 entrou `envio_aprovacao`) e a linha `sync-contratos` em `sync_settings` (ligada, sem
+  agendamento). O script **recusa** aplicar se o CHECK não for exatamente o de 04/12/2026, se já houver objeto
+  `contratos*` ou se a linha já existir. O rollback **recusa** se já houver execução `contratos` em `sync_runs`.
+
+### 4.3 Permissão, papel e RPCs (CT-5), molde `sql/VND-7-vendas-tela.sql`
+
+- `hub_permissions`: `contratos.access` (módulo `contratos`). `hub_roles`: papel **Gestor de Contratos**.
+- RPCs `SECURITY DEFINER`, gate `_is_admin() or user_has_permission(auth.uid(), 'contratos.access')`:
+  `contratos_listar(p_de, p_ate, p_base, p_status, p_busca, …)` e `contrato_detalhe(p_numero)`.
+- 🔴 `revoke execute … from anon` **com a assinatura completa**, depois do `create` (CLAUDE.md, default privileges).
+- Teste com usuário **sem** `is_admin`: sem o papel → recusa; com o papel → lê.
+
+#### 4.3.1 Como ficou (CT-5) — `sql/CT-5-contratos-tela.sql` (+ `-verificar`, `-rollback`, `-teste-sem-admin`)
+
+- `contratos.access` (módulo `contratos`) + papel `gestor_contratos` "Gestor de Contratos"; ninguém recebe o papel no
+  script (P5).
+- `contratos_listar(p_de, p_ate, p_base 'contrato'|'vigencia', p_status text[], p_busca, p_incluir_excluidos, p_limit,
+  p_offset)` → `{total, ultima_leitura_alvo, ultima_rodada, pendentes_detalhe, resumo{contratos, valor_atual,
+  excluidos_no_alvo, por_status[]}, linhas[]}`, ordem **decrescente pelo número**. `p_de`/`p_ate` nulos = sem limite.
+  Vigência = sobreposição com fim = **prorrogação** (final como reserva). Busca: número, descrição, código/nome/CNPJ
+  da entidade. Linhas trazem `id` (é por ele que a tela abre o detalhe), entidade com nome, `fim_efetivo`, `situacao_hub`.
+- `contrato_detalhe(p_id)` → `{contrato, entidade, valores, vigencia, pagamento, itens[], classes[] (com rateio[]),
+  parcelas[], resumo_parcelas, historico[]}` — nomes de produto, classe e CC do Hub; `aguardando_aprovacao_de` só em
+  `Em Espera`; histórico com `tipo` status/aprovacao/reprovacao/registro, `pessoa` e `motivo` extraídos do texto (texto
+  original junto). **Sem** os campos que enganam (§5).
+- Gate `_is_admin() or user_has_permission(auth.uid(), 'contratos.access')` (42501); filtro interno sem EXECUTE para
+  ninguém; `revoke … from anon` com assinatura completa; tabelas `contratos*` continuam só admin na leitura direta.
+
+### 4.4 Tela (CT-6)
+
+- Sidebar: grupo **Contratos** logo abaixo de Suprimentos, gate `contratos.access`; subitem **Lista de Contratos**
+  (`/contratos/lista`, `PermissionRoute permKey="contratos.access"`); `PERMISSIONS.CONTRATOS_ACCESS`; teste
+  `src/test/sidebar-ordem.test.tsx` (ordem esperada + caso "só `contratos.access` → só Contratos").
+- Lista: Nº (decrescente) · Descrição · Entidade · Status · Vigência (início–fim) · Valor atual · Data do contrato.
+  Filtros: De/Até + seletor Data do contrato | Vigência · Status · busca (nº, descrição, entidade). "Lido do Alvo em …".
+- Nomes vindos do Hub: entidade (`compras_entidades_cache`), classe (`classes_rec_desp`), centro de custo
+  (`cost_centers`), produto (`stock_products`) — **conferir cobertura** para os 36 contratos no CT-4.
+
+#### 4.4.1 Como ficou (CT-6)
+
+- `src/pages/ContratosLista.tsx` (rota `/contratos/lista`; `/contratos` redireciona), `src/components/contratos/ContratoDetalheModal.tsx`,
+  `src/services/contratosService.ts`, `PERMISSIONS.CONTRATOS_ACCESS`, grupo **Contratos** na `AppSidebar` logo abaixo de
+  Suprimentos (`add("contratos", hasAccess("contratos.access"), …)`), rota com `PermissionRoute permKey="contratos.access"`.
+- Lista: abre em "Todo o histórico" pela data do contrato; seletor **Pela data do contrato | Pela vigência** (filtro no banco);
+  status e busca (número, descrição, entidade, CNPJ) na tela; cartões Contratos / Valor atual / Ativos / Em Espera; vigência
+  "início a fim efetivo" com marca "prorrogado"; "Excluído no Alvo" riscado e fora da soma; "Lidos do Alvo até…".
+- Modal: cabeçalho (nº, status, descrição, entidade, tipo, A pagar, "Lido do Alvo em"), cartões de valor + "N de M geradas",
+  abas Resumo / Itens / Classe e rateio / Parcelas / Aprovação e histórico (linha do tempo com aprovação, reprovação + motivo).
+- Testes: `src/test/contratos-lista.test.tsx` (4) e `src/test/sidebar-ordem.test.tsx` (Contratos depois de Suprimentos; 23
+  entradas; `contratos.access` → só Contratos).
+
+## 5. Modal de detalhe (aprovado em 04/12/2026)
+
+**Cabeçalho:** nº + descrição; status em destaque; entidade (código, nome, CNPJ); "Prestação de Serviço" · A pagar;
+"Lido do Alvo em …".
+
+**Cartões:** Valor inicial (`ValorInicial`) · Aditivos (`ValorAditivo`) · Valor atual (`ValorAtual`) · Parcelas no
+financeiro "N de M geradas" (parcelas com `ChaveDocFin`).
+
+1. **Resumo** — vigência (início, fim, prorrogação, tipo, renovação); objeto (`Observacao`, "ver mais"); pagamento
+   (`PeriodoVencimento`, `DiaBasePagamento`, `TipoVencimento`, `CodigoCondPag`, `Integracao`); cadastro
+   (`CodigoUsuario`, `Data`); arquivo do contrato (nome do arquivo de `Contrato1Object.ArquivosContrato`).
+2. **Itens** (`ItemContratoChildList`) — produto/serviço (código + nome), quantidade + unidade, valor unitário, valor
+   atual, vigência do item.
+3. **Classe e rateio** — classe (código + nome) e valor; por centro de custo: código + nome, %, valor.
+4. **Parcelas** (`ParcPagContratoChildList`) — nº, competência, vencimento, valor, título no financeiro (`ChaveDocFin`
+   ou "não gerado"); rodapé: soma das parcelas × valor atual. Situação de pagamento: fase 2.
+5. **Aprovação e histórico** — linha do tempo (`ContratoHistStatusChildList` + `HistContratoChildList`), reprovações
+   destacadas com motivo; "Aguardando aprovação de X" **só** com status `Em Espera`; nome do aprovador extraído do
+   texto, com o texto original como reserva.
+
+**Não mostrar:** `DataAprovacao`; `UserProximoAprovador` fora de `Em Espera`; status da versão e do item; períodos do
+histórico de status; `ParcPagContrato.ValorSaldo`; `ValorExecutado`/`ValorReal`; `DataCotacaoMoeda` (017 vem com
+04/08/**2027**); campos de caução, licitação, áreas, manutenção e Clicksign vazios.
+
+## 6. Riscos e armadilhas (checklist para os prompts)
+
+- 🔴 `Contrato/Delete` é **GET**: nunca na whitelist; no Laboratório de API (conexão direta, sem whitelist) um erro de
+  digitação no endpoint exclui o contrato.
+- 200 com objeto em branco não é sucesso (§3.2).
+- `revoke … from anon` com assinatura completa em toda RPC nova.
+- Teste com usuário sem `is_admin` antes de dar a tela por validada (o Pedro tem bypass).
+- PLANO-PAPEIS **A5**: quem tiver **só** o papel Gestor de Contratos cai em "Acesso Restrito" na página de entrada até
+  a PAP-3 sair. Conferir antes de liberar o papel a alguém.
+- PLANO-PAPEIS **A1**: tabela nova nasce com RLS fechada (leitura direta só admin), nunca "allow all for authenticated".
+- Deploy do erp-proxy em tarefa separada e **fora do minuto :20 entre 07h20 e 20h20 BRT nos dias úteis** (Vendas, job
+  37) e fora de 02h00–02h15 BRT (varreduras de Vendas). ⚠ No CT-1 passei ao Pedro os horários antigos do PLANO-VENDAS
+  (08h20 / 13h20 / 18h20); o deploy passou no teste, sem dano, mas a regra correta é esta.
+- Rotina de Contratos (CT-3/CT-7) **nunca no minuto :20** (§3.8).
+- Agendamento: só com ordem do Pedro.
+
+## 7. Pendências do Pedro
+
+| # | Pendência |
+|---|---|
+| P1 | **Vigência encerrada:** 11 dos 30 Ativos já passaram do fim da vigência; 8 deles têm início = fim (018, 026, 031, 035, 040, 041, 055, 057). Contrato a encerrar no Alvo ou hábito de cadastrar compra pontual como contrato de um dia? Aviso fica fora até decidir. | **Atualização 04/12/2026 (CT-5):** 6 contratos têm prorrogação ≠ final (018, 026, 028, 031, 035, 040 — nos de "um dia", a prorrogação é 1 ano depois); com o fim = prorrogação (decisão 7), os Ativos vencidos caem de **11 para 5**: 036, 038, 041, 055, 057.
+| P2 | ~~Fim da vigência no filtro~~ → **resolvida 04/12/2026: data de prorrogação** (com a final como reserva) — §2 item 7. |
+| P3 | **Pagamento do PJ × projeção `CT`:** as projeções vencidas ficam abertas para sempre? (Pedro: "não sei responder" — fase 2.) |
+| P4 | **Gatilho da integração** que gerou os DocFin do 017 em 10/09 (aprovação foi 12/08). |
+| P5 | ~~Quem recebe o papel~~ → **resolvida 04/12/2026: Hugo Maffei e Mirlene** (eles validam a tela, sem `is_admin`). Atribuição pela tela Configurações › Usuários. Aceito o A5 do PLANO-PAPEIS (quem tiver só esse papel cai em "Acesso Restrito" na página inicial até a PAP-3). |
+| P6 | ~~Apagar o contrato de teste 000000060~~ → **resolvida 04/12/2026**: o Pedro excluiu no Alvo; a cópia marcou "Excluído no Alvo" na rodada seguinte (§8). |
+| P7 | ~~Registrar no CLAUDE.md~~ → **resolvida 04/12/2026** (ordem do Pedro): situação `02.001`, linha do módulo de Contratos (Edge, job 47, RPCs, gate, `Contrato/Delete` GET, `Load` em branco, `Default_CommandTimeout`), linha de Vendas corrigida (job 37 é de hora em hora aos :20) e janelas de deploy com os minutos :20 e :40. |
+| P8 | ~~Entidade `0001851` sem nome no cache~~ → **resolvida 04/12/2026**: inserida (ANTROPIC PBC, `sql/CT-4b-entidade-0001851.sql`); 31/31 entidades dos contratos com nome. |
+| P9 | **Achado de Suprimentos (não é de Contratos):** o sync de entidades (`alvoEntidadeService.ts`, `syncEntidadesAmplo`) descarta quem não tem CPF/CNPJ — `filter(e => e.Codigo && e.CPFCNPJ)` — então **fornecedor estrangeiro novo nunca entra no cache** (ANTROPIC PBC, cadastrada em 03/07/2026, ficou de fora apesar do cache atualizado em 03/12). A tabela aceita `cnpj` nulo e já tem 121 linhas assim (entraram antes do filtro; ex.: 0000017 P&F Áustria). Corrigir é tarefa própria do módulo de Suprimentos (PLANO-PEDIDOS), com conferência de quem usa `cnpj` do cache. |
+
+## 8. Diário
+
+| Data | Prompt | Registro |
+|---|---|---|
+| 2026-12-04 | CT-0 | Descoberta só de leitura direto no Alvo (`pef.it4you.inf.br`): swagger (14 rotas `Contrato`), `Load` do 000000060 (teste do Pedro, Proposta) e do 000000017 (Ativo), sondagem de número inexistente (0000000000 e 058 → objeto em branco), 12 `DocFin/Load` (31859–31870), `GetListForComponents` (36 contratos). Captura de Insert/Update da tela enviada pelo Pedro. Nada gravado no Alvo nem no Hub. Decisões do Pedro na §2; modal aprovado na §5. |
+| 2026-12-04 | CT-1 | Pedro acrescentou `"Contrato/Load"` e `"Contrato/GetListForComponents"` em `ALLOWED_ENDPOINTS` (`erp-proxy/src/routes/alvo.ts`), à mão, e o Render publicou o commit `3c529ce`. Teste pelo console do Hub, via `/alvo/passthrough` com o JWT do Pedro: **Load** do 000000017 → 200, `Numero` 000000017, `Ativo`, 12 parcelas; **lista** → 200, 36 linhas, primeiro 000000060; **canário** `DocFin/Load` 31859 → 200, `000000017-1` (o que já estava liberado continua funcionando). Nada de escrita liberado. |
+| 2026-12-04 | CT-2 | **Scripts escritos e testados; nada aplicado no Supabase.** Pré-voo só de leitura no banco: `compras_pedidos` = 2.621, `nf_saida` = 2.386 (projeto confirmado pelo conteúdo); nenhum objeto `contrat*` (só a função `rh_agente_rotulo_contrato`, sem conflito); CHECK de `sync_runs` com **16** tipos (`envio_aprovacao` entrou depois do VND-4); `sync_settings` com `job_name` único e `enabled` default true; job 37 de Vendas de hora em hora aos :20. Alvo: `Load` do 017 idêntico em 3 leituras e lista de 36 idêntica em 2 ⇒ hash do JSON inteiro; às 12h19–12h20 BRT o Alvo respondeu `Default_CommandTimeout` (§3.8). Arquivos: `sql/CT-2-contratos.sql`, `-verificar.sql`, `-rollback.sql`, `-teste-ambiente.sql`, `-teste-local.sql`. **Teste em Postgres 16 local** com papéis e default privileges do Supabase reproduzidos e as amostras reais do Alvo: conferência 14/14; funcionais T1–T14 OK (lista 36 novos; 2ª lista 36 iguais; Load 017 grava versão 1 com descrição/objeto/cadastro e 12 parcelas no payload; mesmo Load = sem mudança; lista depois do Load não apaga a descrição; `Default_CommandTimeout` recusado com cópia intacta; falha → 15 min e zera na leitura boa; Load em branco de contrato na lista recusado; detalhe de outro contrato recusado; lista vazia e lista com 10/36 recusadas; 060 fora da lista + Load em branco ⇒ `excluido_no_alvo`; volta na lista desfaz; `p_aceitar_ausencias` marca sem excluir; 5ª falha ⇒ estacionado); acesso: anon e authenticated sem admin barrados (tabela, RPCs e auxiliares), admin lê 36; rollback recusa com execução `contratos` em `sync_runs` e, sem ela, volta o CHECK às 16 entradas originais (texto idêntico) e remove tudo; aplicar recusa com CHECK diferente e por cima de aplicação anterior, sem deixar nada. Aguardando OK do Pedro para aplicar (`apply_migration`, uma transação). |
+| 2026-12-04 | CT-2 (aplicação) | Ordem do Pedro ("pode aplicar o CT-2"). Pré-voo às 13h18 BRT: `compras_pedidos` = 2.621, `nf_saida` = 2.386, 0 objetos `contrat*`, sem linha `sync-contratos`, CHECK de `sync_runs` idêntico ao lido. **Esperei a rodada de Vendas das 13h20** fechar (`sync_runs` nf_saida 16:20:00 → 16:21:04 UTC, 0 erros) e apliquei às 13h26 BRT, `apply_migration` `ct_2_contratos` = `sql/CT-2-contratos.sql` sem alteração, uma transação → sucesso. `sql/CT-2-contratos-verificar.sql` em produção: **14/14 OK** (2 tabelas com RLS, 2 policies só de admin, anon sem leitura, authenticated sem escrita, 6 funções, 0 executáveis por anon/authenticated, 3 RPCs `SECURITY DEFINER` para service_role, CHECK com 17 tipos mantendo `nf_saida`/`envio_aprovacao`, linha `sync-contratos`, espelho com 0 contratos). Rollback disponível: `sql/CT-2-contratos-rollback.sql`. |
+| 2026-12-04 | CT-3 | Ordem do Pedro ("pode começar o CT-3"). Edge `sync-contratos-cron` escrita no molde da `sync-nf-saida-cron` (§4.1.2): `index.ts`, `logica.ts`, `logica.test.ts`, entrada no `config.toml`. Deno 2.9.6 instalado no container (via npm) — a suíte do `sync-nf-saida-cron` passou (18/18) antes, provando o ambiente. **`logica.test.ts`: 16/16.** `deno check index.ts` sem erros. **Integração** no Postgres local com o CT-2 aplicado, como `service_role`, chamando as RPCs com os nomes de parâmetro reais e as respostas reais do Alvo: R1 carga 36 (35 gravados; 059 com timeout → erro, espera de 15 min, sem exclusão; 017 com descrição); R2 nada mudou (36 iguais, fila vazia); R3 060 fora da lista + em branco ⇒ `excluido_no_alvo`; R4 lista truncada (10/36) recusada pelo anti-wipe, nada marcado. Lido em produção (só leitura): `call_sync_nf_saida_cron(text, jsonb)` é `SECURITY DEFINER`, usa `sync_compras_cron_secret` do Vault e **não** é executável por anon — molde para a de Contratos. **Nada deployado.** |
+| 2026-12-04 | CT-3 (deploy) | Ordem do Pedro ("pode fazer o deploy (b)"). Conector **Financial_Supabase** (projeto confirmado pela lista de Edges: `sync-nf-saida-cron`, `sync-reqmat`…; `sync-contratos-cron` ainda não existia). `deploy_edge_function` com `index.ts` + `logica.ts` (sem o arquivo de testes; o repo não tem `deno.json`), `verify_jwt = false` → **`sync-contratos-cron` v1, ACTIVE** (id `f1f26fba-1fa1-40fb-96c0-be2d75b9483f`). `get_edge_function`: código igual ao do repositório (carimbo `v1-2026-12-04`). **Sonda sem segredo** (pg_net, request 48124): **401 "Não autorizado"**; depois dela, 0 execuções `contratos` em `sync_runs` e 0 contratos no espelho — nada foi tocado. A Edge **não foi executada**: a 1ª execução é o CT-4. |
+| 2026-12-04 | CT-4 | Ordem do Pedro ("pode seguir com o CT-4"). Pré-voo: `compras_pedidos` = 2.621; segredo `sync_compras_cron_secret` no Vault (só contado, valor não lido); ACL da `call_sync_nf_saida_cron` = EXECUTE só para `service_role` e `postgres`. **`ct_4_call_sync_contratos`** aplicada (`sql/CT-4-call-sync-contratos.sql`; rollback `-rollback.sql`): `call_sync_contratos_cron(text, jsonb)`, `SECURITY DEFINER`, mesma ACL da de Vendas (anon e authenticated **sem** EXECUTE). **Execução 1** (13h57 BRT, `modo: lista`, request 48126): HTTP 200, 1 pág., **36 novos**, 12 s, 0 erros. **Execução 2** (13h58, `modo: detalhe`, request 48127): HTTP 200, **36 lidos = 36 versões novas**, 0 falhas, 18 s (pelo gateway o `Load` levou ~0,5 s, contra 2–9 s nas leituras diretas da manhã). **Execução 3** (14h01, rotina, request 48132; o `pg_net` levou 42 s para pegar o pedido): HTTP 200, 9 s, **lista 36 iguais, 0 relidos, 0 versões novas** — hash estável em produção. **Conferência:** números e status da cópia idênticos, contrato a contrato, aos da lista do Alvo lida às 12h49 (36; 30 Ativo, 4 Proposta, 1 Em Espera, 1 Cancelado; lacunas 037, 042, 043, 046, 053, 054, 056, 058); 017 igual ao `Load` direto (Ativo, descrição, objeto, 04/08/2026, vigência 01/07/2026–30/06/2027, R$ 135.000, MIRLENE.OLIVEIRA, Aditivo, cond. 0000019, dia 11, 12 parcelas com DocFin 31859–31870, 9 status e 10 históricos). **Cadastros do Hub:** 7 produtos, 23 classes e 15 centros de custo, todos com nome; **1 de 31 entidades sem nome no cache** (`0001851`, contrato 048 → P8). Nada agendado. |
+| 2026-12-04 | CT-4b | Decisões do Pedro: P2 → **data de prorrogação** no filtro de vigência; P8 → **atualizar o cache de entidades**. Causa da falta: `syncEntidadesAmplo` descarta entidade sem CPF/CNPJ (fornecedor estrangeiro) — registrada como P9 para Suprimentos, sem mexer no código. `Entidade/Load?codigo=0001851` (Alvo, leitura): ANTROPIC PBC, status 01, categoria 002, sem CNPJ, cadastrada em 03/07/2026. Tabela: `cnpj` opcional, único só `codigo_entidade`, 121 linhas já sem CNPJ. Inserida **uma linha** com o mesmo mapeamento de `mapEntidadeToRecord` (sem uf/município), `e_fornecedor = true`, `on conflict do nothing`, guarda de projeto (`compras_pedidos` = 2.622) na mesma instrução → cache 2.292 → **2.293**; **31/31** entidades dos contratos com nome. Comando e rollback em `sql/CT-4b-entidade-0001851.sql`. |
+| 2026-12-04 | CT-5 | Ordem do Pedro ("pode começar o CT-5"). Lido em produção (só leitura): estrutura de `hub_permissions`/`hub_roles`/`hub_role_permissions`/`hub_user_roles` (este com gatilho de auditoria e `role_id` ON DELETE RESTRICT), definições de `_is_admin`, `user_has_permission` e `auth.uid()`; chaves de nome únicas (produtos 3.198/3.198, classes 269/269, CC 189/189); nada `contratos` em papéis/permissões; 78 usuários sem `is_admin`. Scripts: `sql/CT-5-contratos-tela.sql`, `-verificar`, `-rollback`, `-teste-sem-admin` (produção, desfeito por exceção), `-teste-ambiente`, `-teste-local`. **Teste local** (Postgres 16, definições reais de permissão, cópia carregada com o JSON real do Alvo): conferência 10/10; acesso A1–A5 (anon barrado; comum sem papel → 42501 em lista e detalhe, filtro interno fechado, tabela direta 0 linhas; com papel → 36, do 060 ao 017; papel revogado → 42501; admin lê); filtros F1–F9 iguais aos calculados da lista do Alvo (nov/2026 por data = 12; vigentes em dez/2026 com fim = prorrogação = 31; Proposta = 4; busca por número, nome, CNPJ, descrição; base/período inválidos → 22023); detalhe D1–D5 (017 completo com nomes, 12 parcelas 31859…, soma = valor atual, PDF anexado, **nenhum campo proibido**; linha do tempo 19 eventos com 4 aprovações e 2 reprovações com pessoa e motivo; 060 com produto sem nome = só código; 059 sem detalhe lido não quebra; id inexistente = null); rollback para com atribuição do papel e, sem ela, remove tudo sem tocar em Vendas; reaplicar 10/10; aplicar por cima recusado. **Erro meu no 1º teste:** busquei o id do contrato já como usuário comum — a RLS devolveu nada e a função respondeu null; corrigido no teste (a tela recebe os ids da própria lista). Achado para P1: com fim = prorrogação, Ativos vencidos 11 → 5. **Nada aplicado em produção.** |
+| 2026-12-04 | CT-5 (aplicação) | Ordem do Pedro ("pode aplicar o CT-5"). Pré-voo: `compras_pedidos` = 2.622, 36 contratos, 0 funções do CT-5, sem permissão/papel `contratos`, 23 papéis no Hub. `apply_migration` **`ct_5_contratos_tela`** = `sql/CT-5-contratos-tela.sql` sem alteração → sucesso (14h24 BRT; o script não toca `sync_runs`, Alvo nem Vendas). `-verificar` em produção: **10/10**. **Teste com usuário real sem `is_admin`** (`sql/CT-5-contratos-tela-teste-sem-admin.sql`, desfeito por exceção): sem o papel → `42501 Sem permissão para Contratos`; com o papel (atribuição temporária) → total 36, do 000000060 ao 000000017, 30 Ativos; detalhe do 017 com 12 parcelas, 19 eventos na linha do tempo e entidade com nome. Depois: 0 atribuições do papel `gestor_contratos` e 0 linhas do teste em `hub_user_roles` — nada ficou gravado. Papel **sem ninguém** até a decisão P5. |
+| 2026-12-04 | CT-6 | Decisões do Pedro: P5 → **Hugo Maffei e Mirlene**; A5 aceito; código **direto no `main`**. `git fetch` do `main`: nada novo desde a base do branch. Tela escrita no molde de Vendas (VND-7) — arquivos na §4.4.1. Verificação: `tsc --noEmit -p tsconfig.app.json` saída 0 sem mensagens; ESLint 0 erro nos 4 arquivos novos e, nos alterados, os mesmos números do HEAD (AppSidebar 18, sidebar-ordem 2 — pré-existentes); `vitest` **39 arquivos, 354 testes, todos ok** (4 novos da tela; sidebar com a ordem nova); `bun run build` limpo. Não houve conferência visual em navegador (a tela exige login): a validação visual fica com o Hugo/Mirlene no app depois do Publish. |
+| 2026-12-04 | CT-7 | Ordem do Pedro ("pode ligar o CT-7 de hora em hora aos :40"). Lidos os jobs ativos: no :40 só o job 30 (`sync-parcelas-pagar-diario`, `40 9,15` UTC) — **sobrepõe 1×/dia, às 12h40 BRT**; aceito (rotina leve; falha do Alvo vira nova tentativa). `apply_migration` **`ct_7_agendamento`** (`sql/CT-7-agendamento.sql`; rollback `-rollback.sql`): `cron.schedule` → **job 47** `sync-contratos-horario`, `40 10-22 * * 1-5`, ativo, `select public.call_sync_contratos_cron('pg_cron')`; `sync_settings.schedule_cron` da `sync-contratos` atualizado. Primeira execução automática: 15h40 BRT. |
+| 2026-12-04 | CT-6 (papel) | Ordem do Pedro ("pode atribuir o papel ao Hugo e à Mirlene"). Lida a `hub_assign_role` (gate admin + insert em `hub_user_roles` se o papel não estiver ativo); pelo conector não há `auth.uid()`, então foi feito **o mesmo insert**, com `atribuido_por` = Pedro (admin que ordenou) e motivo dizendo que o Claude executou. Usuários (profiles, ativos, existem em `auth.users`, sem `is_admin`): **Hugo** `hugo.maffei@` e **Mirlene** `mirlene.oliveira@`. Resultado (15h37 BRT): `user_has_permission(…, 'contratos.access')` = true para os dois; papéis ativos Mirlene 4 → 5 e Hugo 7 → 8 (só o novo). Ambos têm papéis de Compras ⇒ não caem no "Acesso Restrito" da página inicial (A5). Falta: Publish no Lovable e o teste deles na tela. |
+| 2026-12-04 | CT-7 (1ª execução) | **1ª execução automática OK:** job 47 disparou às 15h40min00s BRT (`cron.job_run_details`: succeeded); `sync_runs` 15h40min01s, origem `pg_cron`, 6,8 s, 0 erros: lista 36 iguais, 0 relidos, fila 0. Agendamento validado. |
+| 2026-12-04 | CT-7 (exclusão comprovada) | O Pedro excluiu o 000000060 no Alvo. Rodada manual às 16h14 BRT (fora do :18–:24), 12 s, 0 erros: lista com **35** (fora da lista 1) → `Load` do 060 em branco → **`excluido_no_alvo`** às 16h14min11s (`fora_da_lista_desde` e `ausente_desde` gravados; o contrato continua na cópia, marcado). Na mesma rodada, **000000051** mudou no Alvo — Proposta → **Em Espera** (histórico, próximo aprovador e item) — e virou a versão 2, com a versão 1 preservada. Cópia: 35 no Alvo + 1 excluído. |
+| 2026-12-04 | CT-6 (Publish) + P7 | O Pedro publicou no Lovable. P7: CLAUDE.md atualizado — situação `02.001`; linha do módulo de Contratos; linha de Vendas corrigida ("cron 37, 3×/dia útil" → de hora em hora aos :20, conferido em `cron.job`); janelas de deploy do gateway com :20 (Vendas) e :40 (Contratos) e o aviso de conferir o `cron.job` antes de dar horário (foi o texto envelhecido do PLANO-VENDAS que me fez passar horário errado no CT-1). Falta: teste do Hugo ou da Mirlene na tela publicada. |

@@ -1,5 +1,5 @@
 // =====================================================================
-// exportar-notas-recebidas-balancete — lógica (sem rede, sem Supabase). PLANO-NFE.md, NFE-21.
+// exportar-notas-recebidas-balancete — lógica (sem rede, sem Supabase). PLANO-NFE.md, NFE-21 e NFE-21-A.
 // Testes: logica.test.ts
 // =====================================================================
 
@@ -56,6 +56,13 @@ export function intervaloMes(mes: string): { de: string; ate: string } {
   return { de: `${mes}-01`, ate: `${prox}-01` };
 }
 
+// Último dia do mês ('YYYY-MM-DD'), para as funções do banco que pedem o período fechado (between).
+export function ultimoDiaMes(mes: string): string {
+  const [a, m] = mes.split("-").map(Number);
+  const dia = new Date(Date.UTC(a, m, 0)).getUTCDate();
+  return `${mes}-${String(dia).padStart(2, "0")}`;
+}
+
 // Os últimos n meses até o de hoje, do mais antigo para o mais novo ('YYYY-MM').
 export function ultimosMeses(n: number, hojeISO: string): string[] {
   let [a, m] = hojeISO.slice(0, 7).split("-").map(Number);
@@ -73,10 +80,37 @@ export function ultimosMeses(n: number, hojeISO: string): string[] {
 // O Balancete compara com a da última carga e só busca o mês se mudou.
 // ---------------------------------------------------------------------
 
-// Campos da NF-e que entram na impressão (a nota em si não muda depois de chegar; o que muda é a situação no Hub).
+// Campos da NF-e que entram na impressão (a nota em si não muda depois de chegar; o que muda é a situação no Hub e,
+// desde a NFE-21-A, a situação no Alvo — quando a nota é lançada, o mês muda e o Balancete busca de novo).
 export const CAMPOS_IMPRESSAO_NFE = [
   "chave_acesso", "updated_at", "status_lancamento", "recebido", "pedido_compra_numero", "erp_chave_movestq", "situacao",
+  "alvo_situacao", "alvo_chave_movestq", "alvo_data_entrada",
 ] as const;
+
+// NFE-21-A: a situação no Alvo de cada NF-e, como vem de nfe_situacao_alvo_export (a mesma regra da tela).
+export type SituacaoAlvoNfe = {
+  nfe_id: string;
+  situacao: "lancada" | "sem_dado_alvo" | "sem_como_saber" | "nao_encontrada";
+  fonte: string | null;
+  chave_movestq: number | null;
+  data_entrada: string | null;
+  faturavel: boolean;
+  espelho_desde: string | null;
+};
+
+export function situacaoPorNota(linhas: SituacaoAlvoNfe[]): Map<string, SituacaoAlvoNfe> {
+  return new Map(linhas.map((l) => [String(l.nfe_id), l]));
+}
+
+// A linha da NF-e com os campos de situação no Alvo, para a impressão do mês.
+export function comSituacaoAlvo(linha: Record<string, any>, alvo: SituacaoAlvoNfe | undefined): Record<string, any> {
+  return {
+    ...linha,
+    alvo_situacao: alvo?.situacao ?? null,
+    alvo_chave_movestq: alvo?.chave_movestq ?? null,
+    alvo_data_entrada: alvo?.data_entrada ?? null,
+  };
+}
 // Da NFS-e: a situação no fisco e no Alvo (dias_desde_emissao fica de fora: muda todo dia sem a nota mudar).
 export const CAMPOS_IMPRESSAO_NFSE = [
   "nsu", "chave_acesso", "situacao_fisco", "cancelada_em", "situacao_alvo", "alvo_chave_docfin", "alvo_chave_movestq",
@@ -136,7 +170,11 @@ export async function resumoMeses(
 // É o DOCUMENTO RECEBIDO, não o lançamento no Alvo (esse é outro dado, "notas de entrada" no Balancete).
 // ---------------------------------------------------------------------
 
-export function montarNfe(n: Record<string, any>, pedidos: { pedido: string; principal: boolean }[] = []) {
+export function montarNfe(
+  n: Record<string, any>,
+  pedidos: { pedido: string; principal: boolean }[] = [],
+  alvo: SituacaoAlvoNfe | null = null,
+) {
   return {
     tipo: "NF-e",
     chave: n.chave_acesso,
@@ -160,6 +198,8 @@ export function montarNfe(n: Record<string, any>, pedidos: { pedido: string; pri
       origem: n.origem,
       situacao: n.situacao,
       status_lancamento: n.status_lancamento,
+      status_lancamento_quer_dizer:
+        "vínculo da nota feito à mão na tela do Hub; NÃO é a situação no Alvo (essa está em no_alvo)",
       lancado_em: n.lancado_em,
       recebido: n.recebido,
       recebido_em: n.recebido_em,
@@ -174,6 +214,15 @@ export function montarNfe(n: Record<string, any>, pedidos: { pedido: string; pri
       pedidos_vinculados_no_hub: pedidos,
       atualizado_em: n.updated_at,
     },
+    // NFE-21-A: a coluna "No Alvo" da tela do Hub, com a mesma regra. "lancada" = achada no Alvo (fonte diz onde);
+    // "nao_encontrada" = nota com venda que o Alvo ainda não tem; "sem_como_saber" = sem CFOP de venda e não achada
+    // (remessa/retorno lançados sem título nem pedido não aparecem no espelho); "sem_dado_alvo" = antes do espelho.
+    no_alvo: alvo
+      ? {
+        situacao: alvo.situacao, fonte: alvo.fonte, chave_movestq: alvo.chave_movestq, data_entrada: alvo.data_entrada,
+        tem_venda: alvo.faturavel, espelho_desde: alvo.espelho_desde,
+      }
+      : null,
     xml: n.raw_xml,
   };
 }

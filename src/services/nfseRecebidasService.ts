@@ -15,11 +15,26 @@
 import { supabase } from "@/integrations/supabase/client";
 
 export type SituacaoFisco = "normal" | "cancelada" | "substituida";
-export type SituacaoAlvo = "lancada_nfse" | "lancada_outra_especie" | "nao_lancada" | "sem_dado_alvo";
+/**
+ * lancada_sem_titulo (NFSE-1.19-B1): o Alvo tem o lançamento (MovEstq, confirmado pelo espelho de lançamentos) mas não há
+ * título no contas a pagar — ex.: Telefônica lançada com IntegradoFinanceiro = Não.
+ */
+export type SituacaoAlvo =
+  | "lancada_nfse"
+  | "lancada_outra_especie"
+  | "lancada_sem_titulo"
+  | "nao_lancada"
+  | "sem_dado_alvo";
 export type PagamentoAlvo = "pago" | "em_aberto" | "parcial" | "agrupado" | "baixa_sem_prova";
 
 /** Como o título do Alvo foi ligado à NFS-e (coluna alvo_vinculo da v_nfse_recebida). */
-export type VinculoAlvo = "numero" | "citado_na_nota" | "numero_outra_filial" | "numero_sem_ano";
+export type VinculoAlvo =
+  | "numero"
+  | "citado_na_nota"
+  | "numero_outra_filial"
+  | "numero_sem_ano"
+  | "numero_mesmo_cadastro"
+  | "lancamento_sem_titulo";
 
 export interface NfseRecebida {
   nsu: number;
@@ -49,11 +64,13 @@ export interface NfseRecebida {
   dias_desde_emissao: number | null;
   /**
    * Como o título do Alvo foi achado: pelo número da NFS-e; pelo número que a nota cita (ex.: fatura — NFSE-1.2-B);
-   * pelo mesmo número no cadastro de outra filial do prestador; ou pelo número sem o prefixo do ano (NFSE-1.18).
+   * pelo mesmo número no cadastro de outra filial do prestador; pelo número sem o prefixo do ano (NFSE-1.18); ou pelo
+   * mesmo número no mesmo cadastro do fornecedor no Alvo, com outro CPF/CNPJ no título (NFSE-1.19-A); ou, sem título,
+   * pelo lançamento (MovEstq) do mesmo cadastro, número e valor no espelho de lançamentos (NFSE-1.19-B1).
    */
   alvo_vinculo: VinculoAlvo | null;
   alvo_doc_numero: string | null;
-  /** CNPJ do título achado no Alvo (difere de prestador_doc quando o vínculo é "numero_outra_filial"). */
+  /** CPF/CNPJ do título achado no Alvo (difere de prestador_doc nos vínculos "numero_outra_filial" e "numero_mesmo_cadastro"). */
   alvo_cnpj: string | null;
 }
 
@@ -74,6 +91,10 @@ export interface ResultadoNfseRecebidas {
   atualizado_em: string | null;
   /** Menor vencimento no espelho do contas a pagar — antes disso o eixo "No Alvo" não tem dado. */
   alvo_espelho_desde: string | null;
+  /** NFSE-1.19-C: última leitura do contas a pagar do Alvo (fin_parcelas_pagar) — a coluna "No Alvo" depende dela. */
+  titulos_lidos_em?: string | null;
+  /** NFSE-1.19-C: último lançamento (MovEstq) lido pelo espelho de lançamentos (rastreio_nf). */
+  lancamentos_lidos_em?: string | null;
   indicadores: IndicadoresNfse;
   itens: NfseRecebida[];
 }
@@ -236,7 +257,13 @@ export interface DetalheNfse {
   movestq: MovEstqNfse | null;
   anexos: AnexoNfse[];
   docfin: { parcelas: ParcelaDocFin[] };
-  meta: { adn_lido_em: string | null; titulos_lidos_em: string | null; alvo_espelho_desde: string | null };
+  meta: {
+    adn_lido_em: string | null;
+    titulos_lidos_em: string | null;
+    /** NFSE-1.19-C */
+    lancamentos_lidos_em?: string | null;
+    alvo_espelho_desde: string | null;
+  };
 }
 
 export const BUCKET_ANEXO: Record<TipoAnexoNfse, string> = { nf: "nfse-nf-pdf", boleto: "nfse-boleto-pdf" };
