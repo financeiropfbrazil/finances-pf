@@ -51,13 +51,23 @@
 // recém-lidas voltariam ao topo a cada execução e as antigas nunca
 // seriam alcançadas.
 //
-// Ordem adotada (varredura circular, com prioridade de tipo):
-//   1. `codigo_tipo_req_mat` asc NULLS LAST
-//   2. `detalhes_carregados_em` asc NULLS FIRST   (nunca lida primeiro)
-//   3. `data` desc
+// Ordem adotada desde a OP-2.11 (07/12/2026) — DUAS consultas, nesta ordem:
+//   A) 1ª LEITURA: `detalhes_carregados_em` NULL, de QUALQUER tipo,
+//      por `codigo_tipo_req_mat` asc NULLS LAST, `data` desc.
+//   B) RELEITURA: só se sobrar vaga no lote, entre as já lidas, por
+//      `codigo_tipo_req_mat` asc NULLS LAST, `detalhes_carregados_em` asc,
+//      `data` desc (varredura circular, a mais antiga primeiro).
+//   Até a OP-2.10 era UMA consulta (tipo asc → nunca lida primeiro → data).
+//   Com ela, as RMs de produção não-terminais (que nunca saem da fila) ocupavam
+//   o lote inteiro assim que passaram o `LOAD_BATCH`, e a 1ª leitura dos outros
+//   tipos parava — medido em 07/12: 193 de produção na fila, 162 RMs de outros
+//   tipos sem itens. A 1ª leitura é FINITA (drena); a releitura é PERMANENTE.
+//   Por isso a finita vai na frente: ela nunca trava a outra por muito tempo,
+//   e o contrário travava para sempre.
 //
-// (1) existe porque 60% do universo NÃO é material de produção e nenhuma
-// tela do módulo OP o consulta. `'0000002'` (REQUISIÇÃO PRODUÇÃO) é o
+// Dentro de cada consulta, o tipo vem primeiro porque 60% do universo NÃO é
+// material de produção e nenhuma tela do módulo OP o consulta. `'0000002'`
+// (REQUISIÇÃO PRODUÇÃO) é o
 // MENOR código entre os quatro tipos observados — `'0000004'`,
 // `'0000005'` e `null` —, então o `asc NULLS LAST` já entrega a
 // prioridade pedida SEM expressão CASE, o que mantém o índice
@@ -66,8 +76,10 @@
 //   (ex.: `'0000001'`), ele passa na frente da produção. Os tipos
 //   conhecidos do cadastro são 0000002/0000003/0000004/0000005, todos
 //   ≥ 0000002, então hoje a coincidência é segura — mas é coincidência,
-//   e está escrita aqui para não virar surpresa.
-// (2) e (3) fazem a varredura circular: ninguém fica para trás.
+//   e está escrita aqui para não virar surpresa. (O `0000006`, visto pela
+//   1ª vez em 07/12/2026, também é ≥ 0000002.)
+// Na releitura, `detalhes_carregados_em` asc faz a varredura circular:
+// ninguém fica para trás.
 //
 // ─────────────────────────────────────────────────────────────────────
 // O ESPELHO NÃO FILTRA POR TIPO — QUEM FILTRA É QUEM CONSOME
@@ -222,6 +234,12 @@ const LIST_PAGE_SIZE = 2000;
 // ⚠ Subir mais que isso exige medir de novo. A §9.7 registra que ESPAÇAR É
 // PREFERÍVEL A ACELERAR: o gateway é compartilhado com Suprimentos (100+
 // usuários), Despesas, Intercompany e NF-e.
+//
+// ⚠ A inanição VOLTOU em 07/12/2026 (193 RMs de produção não-terminais > 150)
+// e NÃO foi resolvida subindo este teto — isso só adiaria, porque a produção
+// em aberto cresce. Desde a OP-2.11 a 1ª leitura tem consulta própria e vem
+// antes da releitura (ver `passoDetalhe`), então ela não depende mais deste
+// número. Medido em 07/12: 150 Loads ≈ 35–38 s contra WATCHDOG_MS de 110 s.
 //
 // ⚠ Mudar esta constante exige REDEPLOY da função — ela é lida no bundle.
 const LOAD_BATCH = 150;
@@ -949,23 +967,60 @@ async function passoDetalhe(
   // LOAD_BATCH ficam no Postgres: lemos LOAD_BATCH linhas.
   //
   // ORDEM — ver o cabeçalho do arquivo para o raciocínio completo.
-  const { data: filaRaw, error } = await supabase
+  //
+  // 🔴 DUAS CONSULTAS (OP-2.11, 07/12/2026): primeiro a 1ª LEITURA, de
+  //    qualquer tipo; depois, se sobrar vaga no lote, a RELEITURA. Com uma
+  //    consulta só, as RMs de produção não-terminais — que nunca saem da fila,
+  //    por desenho — ocupavam o lote inteiro e a 1ª leitura dos outros tipos
+  //    nunca chegava (162 RMs sem itens em 07/12).
+  //
+  // ⚠ RM cujo Load falha SEMPRE continua "nunca lida" e ocupa uma vaga da 1ª
+  //   leitura em toda execução. Era assim antes também (nulls first). Se esse
+  //   número crescer, aparece em `falhas_load` — é ali que se vigia.
+  const COLUNAS_FILA = "codigo_empresa_filial, numero, codigo_tipo_req_mat, detalhes_carregados_em";
+
+  const { data: novasRaw, error: errNovas } = await supabase
     .from("op_reqmat")
-    .select("codigo_empresa_filial, numero, codigo_tipo_req_mat, detalhes_carregados_em")
+    .select(COLUNAS_FILA)
     .is("precisa_releitura", true)
+    .is("detalhes_carregados_em", null)
     .order("codigo_tipo_req_mat", { ascending: true, nullsFirst: false })
-    .order("detalhes_carregados_em", { ascending: true, nullsFirst: true })
     .order("data", { ascending: false, nullsFirst: false })
     .limit(LOAD_BATCH);
 
-  if (error) {
+  if (errNovas) {
     result.erros++;
-    result.detalhes.push({ etapa: "load", erro: `select da fila: ${error.message}` });
+    result.detalhes.push({ etapa: "load", erro: `select da fila (1ª leitura): ${errNovas.message}` });
     return;
   }
 
-  const fila = (filaRaw || []) as any[];
-  const primeiraLeitura = fila.filter((r) => !r.detalhes_carregados_em).length;
+  const novas = (novasRaw || []) as any[];
+  let releituras: any[] = [];
+  const vagas = LOAD_BATCH - novas.length;
+
+  if (vagas > 0) {
+    const { data: relRaw, error: errRel } = await supabase
+      .from("op_reqmat")
+      .select(COLUNAS_FILA)
+      .is("precisa_releitura", true)
+      .not("detalhes_carregados_em", "is", null)
+      .order("codigo_tipo_req_mat", { ascending: true, nullsFirst: false })
+      .order("detalhes_carregados_em", { ascending: true })
+      .order("data", { ascending: false, nullsFirst: false })
+      .limit(vagas);
+
+    if (errRel) {
+      // A 1ª leitura já selecionada é boa e segue; a releitura volta na
+      // próxima execução. O erro fica visível em `sync_runs`.
+      result.erros++;
+      result.detalhes.push({ etapa: "load", erro: `select da fila (releitura): ${errRel.message}` });
+    } else {
+      releituras = (relRaw || []) as any[];
+    }
+  }
+
+  const fila = [...novas, ...releituras];
+  const primeiraLeitura = novas.length;
   const producao = fila.filter((r) => r.codigo_tipo_req_mat === TIPO_PRODUCAO).length;
 
   console.log(
