@@ -18,7 +18,7 @@
 // ─────────────────────────────────────────────────────────────────────
 // DOIS PASSOS NA MESMA EXECUÇÃO
 // ─────────────────────────────────────────────────────────────────────
-//   A) LISTA — 1 chamada a `reqMat/GetListForComponents` (ano corrente).
+//   A) LISTA — 1 chamada a `ReqMat/GetListForComponents` (ano corrente).
 //      Upsert por (codigo_empresa_filial, numero). A listagem devolve 55
 //      campos e cobre TODO o núcleo do cabeçalho MENOS DOIS
 //      (`CodigoTipoLanc` e `GeraEmpenho`, que só existem no Load) —
@@ -94,12 +94,21 @@
 // Sempre via gateway erp-proxy, rota /alvo/passthrough, autenticado por
 // X-System-Secret — o mesmo padrão server-to-server dos outros crons.
 //
-// ⚠ A whitelist do gateway é CASE-SENSITIVE e, ao contrário do laudo,
-//   aqui NÃO há a variante alternativa cadastrada. As duas grafias
-//   liberadas em `erp-proxy` (commit 45db047) são, LITERALMENTE:
-//       "reqMat/GetListForComponents"   ← r minúsculo
+// ⚠ A whitelist do gateway é CASE-SENSITIVE e só tem UMA grafia de cada
+//   endpoint. As grafias liberadas hoje em `erp-proxy` (src/routes/alvo.ts)
+//   são, LITERALMENTE:
+//       "ReqMat/GetListForComponents"   ← R maiúsculo
 //       "ReqMat/Load"                   ← R maiúsculo
-//   Trocar a caixa = 403. Não "normalizar" estas strings.
+//   Trocar a caixa = 403. Não "normalizar" estas strings sem conferir a
+//   whitelist do gateway antes.
+//   Histórico: até 08/09/2026 a listagem estava liberada como
+//   "reqMat/GetListForComponents" (r minúsculo, commit 45db047). Em
+//   08/09/2026 o gateway passou a liberar só "ReqMat/..." (commit 4f90233,
+//   "Update alvo.ts") e esta função continuou chamando com r minúsculo:
+//   a listagem voltou 403 desde então (sync_runs de 14/09/2026 em diante)
+//   e o espelho parou de ganhar RMs novas. Corrigido em 07/12/2026
+//   (PLANO-OP, OP-2.10). O Alvo aceita as duas caixas; quem barra é só o
+//   gateway.
 //
 // MAPEAMENTO sync_runs → semântica deste job (siga isto ao ler o histórico):
 //   total_candidatos  = RMs que o Alvo listou
@@ -393,7 +402,7 @@ function contar(mapa: Record<string, number>, chave: string): void {
 }
 
 /**
- * Extrai o array de registros da resposta do `reqMat/GetListForComponents`.
+ * Extrai o array de registros da resposta do `ReqMat/GetListForComponents`.
  *
  * ⚠ Medido em 05/08/2026: `data` é ARRAY PURO, sem chave de wrapper.
  * NÃO existe `Registros`/`Items`/`Result` aqui — o molde do `sync-laudos`
@@ -465,7 +474,7 @@ async function passoLista(
   //    protegida. Ver a guarda em `marcarAusencias`.
   const retratoEm = new Date().toISOString();
 
-  const resp = await callPassthrough(erpUrl, systemSecret, "reqMat/GetListForComponents", "POST", payload);
+  const resp = await callPassthrough(erpUrl, systemSecret, "ReqMat/GetListForComponents", "POST", payload);
 
   if (!resp.ok) {
     result.erros++;
