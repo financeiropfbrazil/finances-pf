@@ -1,7 +1,8 @@
 // deno test supabase/functions/exportar-notas-recebidas-cbs/logica.test.ts
 import { assert, assertEquals } from "jsr:@std/assert@1.0.8";
 import {
-  chaveConfere, classificacaoNfse, cnpj, icmsNfe, itensNfe, lerPedido, montarNfe, montarNfse, valoresNfe, valoresNfse,
+  chaveConfere, classificacaoNfse, cnpj, icmsNfe, itensNfe, lerPedido, montarNfe, montarNfse, regimeNfe, regimeNfse,
+  valoresNfe, valoresNfse,
 } from "./logica.ts";
 
 const HOJE = "2026-11-26";
@@ -195,4 +196,65 @@ Deno.test("montagem (NFE-23-B): NF-e com itens; sem XML, lista vazia; nada do pr
   assert(!JSON.stringify(nfe).includes("PRODUTO A"));
   assert(!JSON.stringify(nfe).includes("000560"));
   assertEquals(montarNfe({ chave_acesso: NFE44, raw_xml: null }).itens, []);
+});
+
+// NFE-24: regime do fornecedor. Estrutura conferida nos XMLs reais de 2026 (um <emit> com um <CRT> em cada NF-e; um
+// <prest> com um <regTrib> em cada NFS-e); números e documentos fictícios.
+const emitNfe = (regime: string) => `<nfeProc><NFe><infNFe><emit>
+  <CNPJ>11222333000181</CNPJ>
+  <xNome>Fornecedor Exemplo</xNome>
+  <enderEmit><xLgr>Rua A</xLgr><UF>SP</UF></enderEmit>
+  <IE>123456789</IE>
+  ${regime}
+</emit><dest><CNPJ>99888777000166</CNPJ><enderDest><UF>SP</UF></enderDest><IE>987654321</IE></dest>
+<total><ICMSTot><vProd>100.00</vProd></ICMSTot></total></infNFe></NFe></nfeProc>`;
+const prestNfse = (regTrib: string, fora = "") => `<NFSe><infNFSe><emit><CNPJ>11222333000181</CNPJ></emit>
+  <DPS><infDPS><serie>1</serie><dCompet>2026-12-01</dCompet>
+    <prest><CNPJ>11222333000181</CNPJ><IM>123</IM><fone>1100000000</fone><regTrib>${regTrib}</regTrib></prest>
+    <toma><CNPJ>99888777000166</CNPJ>${fora}</toma>
+  </infDPS></DPS></infNFSe></NFSe>`;
+
+Deno.test("regime da NF-e (NFE-24): CRT e tpRegimeIBSCBS do emitente, códigos crus", () => {
+  assertEquals(regimeNfe(emitNfe("<CRT>3</CRT>")), { crt: "3", tp_regime_ibscbs: null });
+  assertEquals(regimeNfe(emitNfe("<CRT>4</CRT>")), { crt: "4", tp_regime_ibscbs: null });
+  assertEquals(regimeNfe(emitNfe("<CRT>1</CRT><tpRegimeIBSCBS>1</tpRegimeIBSCBS>")), { crt: "1", tp_regime_ibscbs: "1" });
+  assertEquals(regimeNfe(null), { crt: null, tp_regime_ibscbs: null });
+  // Sem <emit> (ou CRT fora dele): nada.
+  assertEquals(regimeNfe("<NFe><infNFe><dest><CRT>3</CRT></dest></infNFe></NFe>"), { crt: null, tp_regime_ibscbs: null });
+  // A regra da NFE-23-A não muda: com tpRegimeIBSCBS, o gTribSN fica de fora dos valores.
+  const optou = nfeSimples("<CRT>1</CRT><tpRegimeIBSCBS>1</tpRegimeIBSCBS>", "<vBCIBSCBS>240.00</vBCIBSCBS><gTribSN><vIBSSN>0.20</vIBSSN><vCBSSN>6.00</vCBSSN></gTribSN>");
+  assertEquals(regimeNfe(optou), { crt: "1", tp_regime_ibscbs: "1" });
+  assertEquals(valoresNfe(optou).cbs_simples, null);
+});
+
+Deno.test("regime da NFS-e (NFE-24): opSimpNac, regApTribSN e regEspTrib só do prestador", () => {
+  assertEquals(
+    regimeNfse(prestNfse("<opSimpNac>3</opSimpNac><regApTribSN>1</regApTribSN><regEspTrib>0</regEspTrib>")),
+    { op_simp_nac: "3", reg_ap_trib_sn: "1", reg_esp_trib: "0" },
+  );
+  assertEquals(
+    regimeNfse(prestNfse("<opSimpNac>1</opSimpNac><regEspTrib>6</regEspTrib>")),
+    { op_simp_nac: "1", reg_ap_trib_sn: null, reg_esp_trib: "6" },
+  );
+  // Tags de regime fora do <prest> (aqui, no tomador) não contam.
+  const fora = prestNfse("<opSimpNac>2</opSimpNac>", "<regTrib><opSimpNac>3</opSimpNac><regEspTrib>1</regEspTrib></regTrib>");
+  assertEquals(regimeNfse(fora), { op_simp_nac: "2", reg_ap_trib_sn: null, reg_esp_trib: null });
+  assertEquals(regimeNfse(XML_NFSE), { op_simp_nac: null, reg_ap_trib_sn: null, reg_esp_trib: null });
+  assertEquals(regimeNfse(null), { op_simp_nac: null, reg_ap_trib_sn: null, reg_esp_trib: null });
+});
+
+Deno.test("montagem (NFE-24): campos do regime no fim; os de antes iguais", () => {
+  const nfe = montarNfe({ chave_acesso: NFE44, raw_xml: emitNfe("<CRT>3</CRT>"), emitente_cnpj: "11222333000181" });
+  assertEquals([nfe.crt, nfe.tp_regime_ibscbs], ["3", null]);
+  const antiga = montarNfe({ chave_acesso: NFE44, raw_xml: XML_NFE, emitente_cnpj: "11222333000181" });
+  assertEquals([antiga.valor_cbs, antiga.base_icms, antiga.crt, antiga.tp_regime_ibscbs], [38.97, 4329.99, null, null]);
+  assert(!JSON.stringify(nfe).includes("<"));
+  const nfse = montarNfse(
+    { chave_acesso: NFSE50, numero: "1", prestador_doc: "11222333000181", prestador_nome: "Prestador Exemplo" },
+    prestNfse("<opSimpNac>2</opSimpNac><regEspTrib>0</regEspTrib>"),
+  );
+  assertEquals([nfse.op_simp_nac, nfse.reg_ap_trib_sn, nfse.reg_esp_trib], ["2", null, "0"]);
+  assertEquals([nfse.emitente_cnpj, nfse.serie, nfse.competencia], ["11222333000181", "1", "2026-12-01"]);
+  const semXml = montarNfse({ chave_acesso: NFSE50, prestador_doc: "11222333000181" }, null);
+  assertEquals([semXml.op_simp_nac, semXml.reg_ap_trib_sn, semXml.reg_esp_trib], [null, null, null]);
 });

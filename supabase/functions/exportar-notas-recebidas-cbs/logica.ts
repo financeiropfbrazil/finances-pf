@@ -207,6 +207,38 @@ export function classificacaoNfse(xml: string | null): { cst: string | null; ccl
   return { cst: tag(g, "CST") || null, cclasstrib: tag(g, "cClassTrib") || null };
 }
 
+// ---------------------------------------------------------------------
+// NFE-24 (09/12/2026): o regime do fornecedor, como ele declarou na nota, para o Cockpit separar o regime normal
+// (deveria destacar a CBS) do Simples e do MEI. Códigos crus, sem traduzir: quem interpreta é o Cockpit. O regime
+// vai por nota, porque muda com o tempo (3 dos 505 fornecedores de 2026 mudaram de regime no ano).
+// ---------------------------------------------------------------------
+
+export interface RegimeNfe {
+  crt: string | null; // emit/CRT: 1 Simples, 2 Simples acima do sublimite, 3 regime normal, 4 MEI
+  tp_regime_ibscbs: string | null; // emit/tpRegimeIBSCBS (NT 2026.005): presente = vale o regime regular do IBS/CBS
+}
+export interface RegimeNfse {
+  op_simp_nac: string | null; // prest/regTrib/opSimpNac: 1 não optante, 2 MEI, 3 ME/EPP do Simples
+  reg_ap_trib_sn: string | null; // prest/regTrib/regApTribSN: só no Simples (como apura tributos federais e ISS)
+  reg_esp_trib: string | null; // prest/regTrib/regEspTrib: regime especial (0 nenhum)
+}
+
+// NF-e: só dentro do <emit> (o destinatário e o transportador não têm CRT, mas assim nada de fora entra).
+export function regimeNfe(xml: string | null): RegimeNfe {
+  const emit = xml ? grupo(xml, "emit") : "";
+  return { crt: tag(emit, "CRT") || null, tp_regime_ibscbs: tag(emit, "tpRegimeIBSCBS") || null };
+}
+
+// NFS-e nacional: só dentro do <prest> da DPS (nunca do <toma> nem do <interm>).
+export function regimeNfse(xml: string | null): RegimeNfse {
+  const regTrib = grupo(xml ? grupo(xml, "prest") : "", "regTrib");
+  return {
+    op_simp_nac: tag(regTrib, "opSimpNac") || null,
+    reg_ap_trib_sn: tag(regTrib, "regApTribSN") || null,
+    reg_esp_trib: tag(regTrib, "regEspTrib") || null,
+  };
+}
+
 /** Uma NF-e como viaja para o Cockpit: só o cabeçalho e os valores de CBS/IBS (sem XML). */
 export function montarNfe(n: Record<string, any>) {
   const v = valoresNfe(n.raw_xml ?? null);
@@ -234,6 +266,8 @@ export function montarNfe(n: Record<string, any>) {
     chegou_em: n.imported_at ?? null,
     // NFE-23-B: itens com a classificação do IBS/CBS; [] = sem XML. Sem o campo = janela anterior.
     itens: itensNfe(n.raw_xml ?? null),
+    // NFE-24: regime do emitente, como ele declarou (null = a nota não traz). Sem os campos = janela anterior.
+    ...regimeNfe(n.raw_xml ?? null),
   };
 }
 
@@ -264,5 +298,7 @@ export function montarNfse(n: Record<string, any>, xml: string | null) {
     situacao_fisco: n.situacao_fisco ?? null,
     lancada_alvo: n.situacao_alvo ?? null,
     entrada_alvo: n.alvo_data_entrada ?? null,
+    // NFE-24: regime do prestador, como ele declarou na DPS (null = o XML não traz). Sem os campos = janela anterior.
+    ...regimeNfse(xml),
   };
 }
