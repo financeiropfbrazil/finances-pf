@@ -3,7 +3,7 @@
 OK do Pedro em 09/12/2026 ("pode", depois do rascunho). Pedido da tela "Onde vale o RAD" do Cockpit CBS ("Quero saber
 quem deveria destacar e somar tudo"). A janela `exportar-notas-recebidas-cbs` (v5, resposta `v5-2026-12-09`) passa a
 mandar o regime do fornecedor, como ele mesmo declarou no XML. Sem mudança de banco. Não toca na `receber-nfe`
-(regra 1). **Código e testes no branch; publicar só com nova ordem do Pedro.**
+(regra 1). **Publicada em 09/12/2026 às 18h48 (BRT)** com o OK do Pedro ("sim, pode publicar a v5") e conferida; o registro está no diário do `PLANO-NFE.md`.
 
 ## Problema → causa → impacto → solução → risco
 
@@ -108,7 +108,7 @@ Nenhuma nota traz `tpRegimeIBSCBS` ainda, o que é esperado, porque a NT entra e
 
 `deno check index.ts` sem erro.
 
-## Publicar (só com nova ordem do Pedro)
+## Publicar
 
 1. **Pré-voo.**
    - Hub: `select count(*) from public.compras_pedidos` dá 2.000 ou mais.
