@@ -7,9 +7,12 @@
 
 create or replace function pg_temp.virar(u text) returns void language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true) $$;
+-- consultas de conteúdo como o usuário B (admin do ambiente de teste)
+create or replace function pg_temp.exec(p_num text) returns jsonb language sql as $$
+  select set_config('request.jwt.claims', '{"sub":"bbbbbbbb-0000-0000-0000-000000000002","role":"authenticated"}', true);
+  select contrato_execucao((select id from contratos where numero_alvo = p_num)) $$;
 create or replace function pg_temp.parc(p_num text, p_seq int) returns jsonb language sql as $$
-  select x from jsonb_array_elements(contrato_execucao((select id from contratos where numero_alvo = p_num))->'parcelas') x
-   where (x->>'sequencia')::int = p_seq $$;
+  select x from jsonb_array_elements(pg_temp.exec(p_num)->'parcelas') x where (x->>'sequencia')::int = p_seq $$;
 create or replace function pg_temp.avisos(p jsonb) returns text language sql as $$
   select coalesce(string_agg(a, ',' order by a), '') from jsonb_array_elements_text(p->'avisos') a $$;
 
@@ -99,4 +102,58 @@ do $$ declare r jsonb; begin
   r := contrato_execucao((select id from contratos where numero_alvo = '000000032'));
   if r->'contrato'->>'numero_alvo' <> '000000032' or jsonb_array_length(r->'parcelas') <> 12 then raise exception 'FALHOU A3 %', left(r::text, 300); end if;
   raise notice 'OK A3 — COM o papel: contrato 032 com 12 parcelas';
+end $$;
+
+-- ---------------------------------------------------------------- conteúdo (dados reais, hoje = 2026-12-10)
+do $$ declare p jsonb; begin
+  p := pg_temp.parc('000000032', 1);
+  if p->>'situacao' <> 'paga' or p->>'pago_em' <> '2026-10-06' or p->'nfs'->0->>'numero' <> '10932'
+     or p->'nfs'->0->>'vinculo' <> 'informada' or pg_temp.avisos(p) <> '' then raise exception 'FALHOU B1 p1 %', p; end if;
+  p := pg_temp.parc('000000032', 2);
+  if p->>'situacao' <> 'prevista' or pg_temp.avisos(p) <> 'vencida_sem_nf' then raise exception 'FALHOU B1 p2 %', p; end if;
+  p := pg_temp.parc('000000032', 3);
+  if p->>'situacao' <> 'paga' or p->>'pago_em' <> '2026-11-24' or p->'nfs'->0->>'numero' <> '3881617'
+     or p->'nfs'->0->>'vinculo' <> 'deduzida' or pg_temp.avisos(p) <> 'parcela_nao_informada'
+     or p->'nfs'->0->'titulos'->0->>'movimento_bancario' <> '0020717'
+     or p->'centro_custo'->0->>'nome' <> 'ADMINISTRATIVO' then raise exception 'FALHOU B1 p3 %', p; end if;
+  p := pg_temp.parc('000000032', 4);
+  if p->>'situacao' <> 'prevista' or pg_temp.avisos(p) <> '' or p->'projecao'->>'chave_docfin' <> '32705' then raise exception 'FALHOU B1 p4 %', p; end if;
+  raise notice 'OK B1 — 032 (Alegria): p1 paga 06/10 (parcela informada); p2 vencida sem NF; p3 paga 24/11 pela NF 3881617, ligada pelo vencimento, movimento 0020717, ADMINISTRATIVO; p4 prevista';
+end $$;
+
+do $$ declare j jsonb; p jsonb; begin
+  j := pg_temp.exec('000000017');
+  p := pg_temp.parc('000000017', 2);
+  if p->>'situacao' <> 'paga' or p->>'pago_em' <> '2026-10-05' or pg_temp.avisos(p) <> '' then raise exception 'FALHOU B2 p2 %', p; end if;
+  if jsonb_array_length(j->'nfs_sem_parcela') <> 1 or j->'nfs_sem_parcela'->0->>'numero' <> '18' then raise exception 'FALHOU B2 sem parcela %', j->'nfs_sem_parcela'; end if;
+  if (j->'resumo'->>'vencidas_sem_nf')::int <> 3 then raise exception 'FALHOU B2 resumo %', j->'resumo'; end if;
+  raise notice 'OK B2 — 017 (Marcos Mauricio): p2 paga 05/10; NF 18 sem parcela informada e dezembro com 2 parcelas → lista "sem parcela" (não chuta); 3 vencidas sem NF';
+end $$;
+
+do $$ declare p jsonb; begin
+  p := pg_temp.parc('000000021', 4);
+  if p->>'situacao' <> 'a_pagar' or p->'nfs'->0->>'numero' <> '611238' or p->'nfs'->0->>'vinculo' <> 'deduzida' then raise exception 'FALHOU B3 021 %', p; end if;
+  p := pg_temp.parc('000000029', 4);
+  if p->>'situacao' <> 'a_pagar' or p->'nfs'->0->>'numero' <> '14' or p->'nfs'->0->>'vinculo' <> 'deduzida' then raise exception 'FALHOU B3 029 %', p; end if;
+  p := pg_temp.parc('000000029', 3);
+  if p->>'situacao' <> 'prevista' or pg_temp.avisos(p) <> '' then raise exception 'FALHOU B3 029 p3 %', p; end if;
+  raise notice 'OK B3 — parcela deduzida pelo mês (021 p4, título vence 02/01, parcela 04/01) e pelo dia (029 p4); 029 p3 vence hoje = prevista sem aviso';
+end $$;
+
+do $$ declare p jsonb; begin
+  p := pg_temp.parc('000000047', 1);
+  if p->>'situacao' <> 'a_pagar' or jsonb_array_length(p->'nfs') <> 2 or pg_temp.avisos(p) <> 'mais_de_uma_nf' then raise exception 'FALHOU B4 047 %', p; end if;
+  p := pg_temp.parc('000000049', 1);
+  if p->>'situacao' <> 'paga_parcial' or pg_temp.avisos(p) <> 'mais_de_uma_nf,valor_diferente' then raise exception 'FALHOU B4 049 %', p; end if;
+  raise notice 'OK B4 — 047: duas NFs somando a parcela (só "mais de uma NF"); 049: duas NFs, uma paga, total acima da parcela (paga em parte + avisos)';
+end $$;
+
+do $$ declare p jsonb; r jsonb; begin
+  r := (select rateio from contratos_nf where chave_movestq = 20747);
+  update contratos_nf set rateio = '[{"cc": "00009.00001.00001", "valor": 662, "classe": "17.04", "percentual": 100}]' where chave_movestq = 20747;
+  p := pg_temp.parc('000000032', 1);
+  if pg_temp.avisos(p) <> 'cc_diferente' or p->'centro_custo'->0->>'nome' <> 'PRODUCAO' then raise exception 'FALHOU B5 %', p; end if;
+  update contratos_nf set rateio = r where chave_movestq = 20747;
+  if pg_temp.avisos(pg_temp.parc('000000032', 1)) <> '' then raise exception 'FALHOU B5 volta'; end if;
+  raise notice 'OK B5 — NF com centro de custo diferente do contrato acende "cc_diferente" (PRODUCAO × ADMINISTRATIVO)';
 end $$;
