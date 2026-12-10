@@ -1,6 +1,7 @@
 // =====================================================================
 // sync-contratos-cron — lógica (sem rede, sem Supabase: tudo injetado)
-// PLANO-CONTRATOS.md §4.1 / §4.1.1 (CT-3). Testes: logica.test.ts
+// PLANO-CONTRATOS.md §4.1 / §4.1.1 (CT-3) e §4.5 (CT-9b: NFs "ENTRADA POR
+// CONTRATO"). Testes: logica.test.ts
 // Molde: sync-nf-saida-cron/logica.ts (VND-4), enxugado.
 // =====================================================================
 
@@ -27,6 +28,10 @@ export interface ItemFila {
   id: string;
   numero_alvo: string;
 }
+export interface ItemFilaNf {
+  chave_movestq: number;
+  motivo: string; // nova · nova_tentativa · releitura (RPC contratos_nf_fila)
+}
 export interface Banco {
   // RPC contratos_registrar_lista: exige a lista COMPLETA (anti-wipe no banco).
   registrarLista(linhas: unknown[]): Promise<ResumoLista>;
@@ -34,6 +39,11 @@ export interface Banco {
   idDoContrato(filial: string, numeroAlvo: string): Promise<string | null>;
   gravarDetalhe(id: string, payload: unknown): Promise<{ resultado: string; versao: number }>;
   registrarFalha(id: string, erro: string): Promise<{ tentativas: number; detalhe_status: string }>;
+  // CT-9b — RPCs contratos_nf_* (CT-9a), só service_role
+  filaNfs(limite: number): Promise<ItemFilaNf[]>;
+  // payload null = NF excluída no Alvo (o banco marca 'nao_encontrada', não apaga)
+  gravarNf(chave: number, payload: unknown | null): Promise<{ resultado: string; itens_contrato?: number }>;
+  registrarFalhaNf(chave: number, erro: string): Promise<{ tentativas: number; situacao: string }>;
 }
 export interface Deps {
   proxy: Passthrough;
@@ -46,6 +56,7 @@ export interface Opcoes {
   pageSize: number; // a lista inteira cabe numa página (36 contratos em 04/12/2026)
   maxPaginas: number; // se acabar antes da página curta, a lista é INCOMPLETA e NÃO vai ao banco
   maxDetalhes: number;
+  maxNfs: number; // CT-9b: NFs lidas por execução (0 = não lê)
   concorrencia: number;
   inicio: number; // ms do início da execução
   watchdogMs: number;
@@ -68,6 +79,18 @@ export interface Resultado {
   falhas: number;
   erros: number;
   parado_por_watchdog: boolean;
+  // CT-9b — NFs "ENTRADA POR CONTRATO"
+  nfs_passo: "rodou" | "pausado" | "nao_rodou" | null; // null = o modo não lê NFs
+  nfs_na_fila: number; // o que a fila entregou nesta execução
+  nfs_tentadas: number;
+  nfs_novas: number;
+  nfs_alteradas: number;
+  nfs_sem_mudanca: number;
+  nfs_excluidas: number;
+  nfs_falhas: number;
+  nfs_itens_contrato: number; // itens ligados a contrato nas NFs gravadas
+  nfs_disjuntor: boolean; // parou após falhas seguidas (Alvo engasgado)
+  nfs: Array<Record<string, unknown>>; // o que aconteceu com cada NF (até 60)
   contratos: Array<Record<string, unknown>>; // modo "contratos": o que aconteceu com cada um
   detalhes: Array<Record<string, unknown>>; // amostra de erros para sync_runs.detalhes
 }
@@ -90,6 +113,17 @@ export function novoResultado(): Resultado {
     falhas: 0,
     erros: 0,
     parado_por_watchdog: false,
+    nfs_passo: null,
+    nfs_na_fila: 0,
+    nfs_tentadas: 0,
+    nfs_novas: 0,
+    nfs_alteradas: 0,
+    nfs_sem_mudanca: 0,
+    nfs_excluidas: 0,
+    nfs_falhas: 0,
+    nfs_itens_contrato: 0,
+    nfs_disjuntor: false,
+    nfs: [],
     contratos: [],
     detalhes: [],
   };
@@ -320,6 +354,191 @@ export async function passoContratos(deps: Deps, op: Opcoes, numeros: string[], 
   }
 }
 
+// =====================================================================
+// CT-9b — NFs "ENTRADA POR CONTRATO" (PLANO-CONTRATOS §4.5)
+// O item da NF de entrada (MovEstq, tipo E0000238) guarda o contrato e, quando
+// o operador escolhe, a parcela; o rateio da NF é o centro de custo realizado.
+// A fila vem do banco (contratos_nf_fila: NFs do tipo em rastreio_nf ainda não
+// lidas, falhas vencidas e releitura das recentes); cada NF é lida com o MESMO
+// endpoint do sync-parcelas-pagar-cron (passo B2), já liberado no erp-proxy.
+// =====================================================================
+
+// Grafia exata das chamadas que o sync-parcelas-pagar-cron já faz (whitelist do
+// erp-proxy é sensível a maiúsculas). loadOneToOne não muda o MovEstq/Load:
+// em 10/12/2026 as NFs 22273 e 20764 vieram idênticas com e sem ele.
+export function endpointMovEstqLoad(chave: number): string {
+  return `MovEstq/Load?codigoEmpresaFilial=${FILIAL}&chave=${chave}&loadChild=All`;
+}
+export const ENDPOINT_MOVESTQ_LISTA = "movEstq/GetListForComponents";
+export function envelopeMovEstqLista(chave: number) {
+  return {
+    FormName: "movEstq",
+    ClassInput: "MovEstq",
+    ControllerForm: "movEstq",
+    ClassVinculo: "movEstq",
+    BindingName: "",
+    DisabledCache: false,
+    TypeObject: "tabForm",
+    Filter: `( CodigoEmpresaFilial == '${FILIAL}' && Chave == ${chave} )`,
+    Input: "gridTableMovEstq",
+    IsGroupBy: false,
+    Order: "Chave DESC",
+    OrderUser: "",
+    PageIndex: 1,
+    PageSize: 50,
+    Shortcut: "movestq",
+    Type: "GridTable",
+  };
+}
+
+// Mesma leitura de lista do sync-parcelas-pagar-cron (extrairLista).
+export function extrairLista(data: any): any[] | null {
+  if (Array.isArray(data)) return data;
+  for (const k of ["lista", "Registros", "Items", "Data", "data", "result", "Result"]) {
+    if (Array.isArray(data?.[k])) return data[k];
+  }
+  return null;
+}
+
+// As três respostas do MovEstq/Load:
+//   nf    → a NF pedida (filial 1.01, mesma Chave)
+//   nulo  → HTTP 200 com corpo nulo: a chave não existe (excluída) — só vale
+//           depois de a lista do Alvo confirmar (regra do sync-parcelas-pagar-cron v10)
+//   erro  → envelope de erro do Alvo (ex.: Default_CommandTimeout), outra NF, lixo
+export type ClasseNf = "nf" | "nulo" | "erro";
+
+export function classificarMovEstq(data: unknown, chave: number): { classe: ClasseNf; motivo?: string } {
+  if (data === null || data === undefined) return { classe: "nulo" };
+  if (typeof data !== "object" || Array.isArray(data)) {
+    return { classe: "erro", motivo: `resposta inesperada: ${JSON.stringify(data)?.slice(0, 200)}` };
+  }
+  const d = data as Record<string, unknown>;
+  if (d.Chave === undefined || d.Chave === null || String(d.Chave).trim() === "") {
+    const msg = d.Message ?? d.ExceptionMessage ?? d.ClassName ?? JSON.stringify(d).slice(0, 200);
+    return { classe: "erro", motivo: `erro do Alvo: ${String(msg).slice(0, 300)}` };
+  }
+  if (Number(d.Chave) !== chave || d.CodigoEmpresaFilial !== FILIAL) {
+    return { classe: "erro", motivo: `o Alvo devolveu outra NF: ${String(d.CodigoEmpresaFilial)} ${String(d.Chave)}` };
+  }
+  return { classe: "nf" };
+}
+
+// Falhas seguidas que fazem o passo parar (o Alvo engasga quando duas rotinas
+// batem ao mesmo tempo — §3.8; insistir só piora). O resto fica para a próxima hora.
+export const DISJUNTOR_NFS = 3;
+
+type DesfechoNf = "nova" | "alterada" | "sem_mudanca" | "excluida" | "falha";
+
+async function falharNf(
+  deps: Deps,
+  item: ItemFilaNf,
+  res: Resultado,
+  etapa: string,
+  erro: string,
+): Promise<DesfechoNf> {
+  res.nfs_falhas++;
+  anotarErro(res, etapa, erro, { chave_movestq: item.chave_movestq });
+  try {
+    await deps.banco.registrarFalhaNf(item.chave_movestq, erro);
+  } catch (e2: any) {
+    anotarErro(res, "nfs/falha", e2?.message ?? String(e2), { chave_movestq: item.chave_movestq });
+  }
+  return "falha";
+}
+
+async function lerNf(deps: Deps, item: ItemFilaNf, res: Resultado): Promise<{ desfecho: DesfechoNf; itens?: number }> {
+  const chave = item.chave_movestq;
+  res.nfs_tentadas++;
+  const r = await deps.proxy(endpointMovEstqLoad(chave), "GET");
+  if (!r.ok) return { desfecho: await falharNf(deps, item, res, "nfs", r.erro ?? `HTTP ${r.status}`) };
+
+  const cl = classificarMovEstq(r.data, chave);
+  if (cl.classe === "erro") return { desfecho: await falharNf(deps, item, res, "nfs", cl.motivo ?? "erro") };
+
+  let payload: unknown = r.data;
+  if (cl.classe === "nulo") {
+    // Corpo nulo só vira "excluída" se a lista do Alvo, filtrada pela chave, vier vazia.
+    const conf = await deps.proxy(ENDPOINT_MOVESTQ_LISTA, "POST", envelopeMovEstqLista(chave));
+    const lista = conf.ok ? extrairLista(conf.data) : null;
+    if (lista === null) {
+      const motivo = conf.ok ? `resposta da lista não é lista: ${JSON.stringify(conf.data)?.slice(0, 200)}` : conf.erro;
+      return {
+        desfecho: await falharNf(deps, item, res, "nfs", `Load sem corpo; confirmação pela lista falhou (${motivo})`),
+      };
+    }
+    if (lista.length > 0) {
+      return {
+        desfecho: await falharNf(deps, item, res, "nfs", "Load sem corpo, mas a NF está na lista do Alvo — não marcada"),
+      };
+    }
+    payload = null;
+  }
+
+  try {
+    const g = await deps.banco.gravarNf(chave, payload);
+    switch (g.resultado) {
+      case "nao_encontrada":
+        res.nfs_excluidas++;
+        return { desfecho: "excluida" };
+      case "nova":
+        res.nfs_novas++;
+        break;
+      case "alterada":
+        res.nfs_alteradas++;
+        break;
+      default:
+        res.nfs_sem_mudanca++;
+    }
+    const itens = Number(g.itens_contrato ?? 0);
+    res.nfs_itens_contrato += itens;
+    const desfecho: DesfechoNf = g.resultado === "nova" || g.resultado === "alterada" ? g.resultado : "sem_mudanca";
+    return { desfecho, itens };
+  } catch (e: any) {
+    return { desfecho: await falharNf(deps, item, res, "nfs/gravar", e?.message ?? String(e)) };
+  }
+}
+
+// ── Passo 3: NFs da fila, N em paralelo, com disjuntor e watchdog ─────
+export async function passoNfs(deps: Deps, op: Opcoes, res: Resultado): Promise<void> {
+  res.nfs_passo = "nao_rodou";
+  if (op.maxNfs <= 0) return;
+  if (estourou(deps, op)) {
+    res.parado_por_watchdog = true;
+    return;
+  }
+  let fila: ItemFilaNf[];
+  try {
+    fila = await deps.banco.filaNfs(op.maxNfs);
+  } catch (e: any) {
+    anotarErro(res, "nfs/fila", e?.message ?? String(e));
+    return;
+  }
+  res.nfs_passo = "rodou";
+  res.nfs_na_fila = fila.length;
+  let i = 0;
+  let seguidas = 0;
+  const trabalhador = async () => {
+    while (i < fila.length && !res.nfs_disjuntor) {
+      if (estourou(deps, op)) {
+        res.parado_por_watchdog = true;
+        return;
+      }
+      const item = fila[i++];
+      const { desfecho, itens } = await lerNf(deps, item, res);
+      if (res.nfs.length < 60) {
+        res.nfs.push({ chave: item.chave_movestq, motivo: item.motivo, desfecho, ...(itens !== undefined ? { itens } : {}) });
+      }
+      if (desfecho === "falha") {
+        seguidas++;
+        if (seguidas >= DISJUNTOR_NFS) res.nfs_disjuntor = true;
+      } else {
+        seguidas = 0;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, op.concorrencia) }, () => trabalhador()));
+}
+
 // ── Resumo de uma linha para sync_runs.observacao ─────────────────────
 export function resumo(modo: string, res: Resultado, versao: string, extra: string[] = []): string {
   return [
@@ -330,9 +549,17 @@ export function resumo(modo: string, res: Resultado, versao: string, extra: stri
         : `lista NÃO gravada (${res.paginas} pág. lidas)`
       : null,
     res.lista_incompleta ? "LISTA INCOMPLETA" : null,
-    modo !== "lista"
+    modo !== "lista" && modo !== "nfs"
       ? `detalhe ${res.detalhes_tentados} lidos (nova versão ${res.nova_versao}, sem mudança ${res.sem_mudanca}, excluídos ${res.excluidos}, falhas ${res.falhas})`
       : null,
+    res.nfs_passo === "pausado"
+      ? "NFs PAUSADAS (sync_settings sync-contratos-nfs)"
+      : res.nfs_passo === "rodou"
+        ? `NFs ${res.nfs_tentadas} de ${res.nfs_na_fila} lidas (novas ${res.nfs_novas}, alteradas ${res.nfs_alteradas}, sem mudança ${res.nfs_sem_mudanca}, excluídas ${res.nfs_excluidas}, falhas ${res.nfs_falhas}; itens de contrato ${res.nfs_itens_contrato})`
+        : res.nfs_passo === "nao_rodou"
+          ? "NFs não lidas"
+          : null,
+    res.nfs_disjuntor ? `NFs PARADAS após ${DISJUNTOR_NFS} falhas seguidas` : null,
     res.erros ? `erros ${res.erros}` : null,
     res.parado_por_watchdog ? "PARADO PELO WATCHDOG" : null,
     ...extra,
