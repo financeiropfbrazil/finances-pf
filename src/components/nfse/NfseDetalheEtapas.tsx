@@ -74,6 +74,7 @@ import {
 } from "./nfseFormatos";
 import { useTipoLanc } from "@/services/alvoTipoLancService";
 import { EtapaComentarios, estadoComentarios, useComentariosNota } from "@/components/notas/EtapaComentarios";
+import { ClassificacaoAlvo } from "@/components/notas/ClassificacaoAlvo";
 
 // ════════════════════════════════════════════════════════════
 // ESTADO DE CADA ETAPA
@@ -1129,6 +1130,7 @@ function Etapas({
                 valor={vinculados.length > 0 ? vinculados.map((p) => p.numero).join(", ") : "sem pedido"}
                 mono
               />
+              <ClassificacaoAlvo movestq={d.movestq} />
               <p className="mt-1 text-[10px] text-muted-foreground">Lido do Alvo em {formatInstanteBrt(d.movestq.carregado_em)}</p>
             </>
           ) : lancada ? (

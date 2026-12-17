@@ -202,6 +202,48 @@ export interface MovEstqNfse {
   qtd_itens: number | null;
   qtd_pedidos: number | null;
   carregado_em: string | null;
+  /** NFSE-1.23: campos extras do cabeçalho do MovEstq (a RPC devolve a linha inteira de rastreio_nf). */
+  codigo_usuario?: string | null;
+  observacao?: string | null;
+  qtd_anexos?: number | null;
+  /** Quando o Hub gravou itens e rateio deste lançamento; nulo = ainda não lido (releitura em andamento). */
+  detalhe_em?: string | null;
+  /** NFSE-1.25 / NFE-22: classe × centro de custo do lançamento no Alvo. Ausente = RPC antiga (o bloco não aparece). */
+  rateio?: RateioLancamento[];
+  /** NFSE-1.25 / NFE-22: itens do lançamento no Alvo. */
+  itens?: ItemLancamento[];
+}
+
+/** Uma linha por classe × centro de custo (rastreio_nf_rateio). Classe sem CC: ordem_rateio 0 e CC nulo. */
+export interface RateioLancamento {
+  ordem_classe: number;
+  codigo_classe: string | null;
+  /** classes_rec_desp.nome — nulo quando a classe não está no cadastro do Hub. */
+  nome_classe: string | null;
+  valor_classe: number | null;
+  percentual_classe: number | null;
+  ordem_rateio: number;
+  codigo_centro_ctrl: string | null;
+  /** cost_centers.name (pelo erp_code) — nulo quando o CC não está no cadastro do Hub. */
+  nome_centro_ctrl: string | null;
+  percentual: number | null;
+  valor: number | null;
+}
+
+/** Item do lançamento no Alvo (rastreio_nf_item). */
+export interface ItemLancamento {
+  sequencia: number;
+  codigo_produto: string | null;
+  nome_produto: string | null;
+  item_servico: string | null;
+  codigo_nat_operacao: string | null;
+  codigo_tribut_a: string | null;
+  codigo_tribut_b: string | null;
+  config_pis: string | null;
+  config_cofins: string | null;
+  quantidade: number | null;
+  valor_produto: number | null;
+  pedido_numero: string | null;
 }
 
 export type TipoAnexoNfse = "nf" | "boleto";

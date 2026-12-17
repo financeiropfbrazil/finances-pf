@@ -60,6 +60,7 @@ import {
   type DetalheNfe,
 } from "@/services/nfeRecebidasService";
 import { EtapaComentarios, estadoComentarios, useComentariosNota } from "@/components/notas/EtapaComentarios";
+import { ClassificacaoAlvo } from "@/components/notas/ClassificacaoAlvo";
 
 const ACOES_NFE: AcoesAnexo = { anexar: anexarPdfNfe, remover: removerAnexoNfe, nomeNota: "DANFE" };
 
@@ -420,6 +421,7 @@ function Etapas({
                 valor={vinculados.length > 0 ? vinculados.map((p) => p.numero).join(", ") : "sem pedido"}
                 mono
               />
+              <ClassificacaoAlvo movestq={d.movestq} />
               <p className="mt-1 text-[10px] text-muted-foreground">
                 Achada em: {n.alvo_fonte ?? "—"} · lido do Alvo em {formatInstanteBrt(d.movestq.carregado_em)}
               </p>
