@@ -1,5 +1,15 @@
 // =====================================================================
-// Edge Function: sync-parcelas-pagar-cron   (RASTREIO · Suprimentos)  v10
+// Edge Function: sync-parcelas-pagar-cron   (RASTREIO · Suprimentos)  v11
+// v11 (17/12/2026, NFSE-1.23): o B2 guarda também o detalhe do lançamento que o
+//   MovEstq/Load já trazia e era descartado — itens (rastreio_nf_item: produto,
+//   natureza, CST, config. PIS/COFINS, pedido), rateio classe × centro de custo
+//   (rastreio_nf_rateio) e campos do cabeçalho (condição, tipo pag/rec, usuário,
+//   observação, anexos). rastreio_nf.detalhe_em = quando o detalhe foi gravado.
+//   Releitura dos antigos (status ok, detalhe_em nulo): quarta fonte da fila, até
+//   B2_RELEITURA por execução, fora dos minutos de outras rotinas (detalhe.ts).
+//   Lógica pura em detalhe.ts (testada no vitest).
+//   v11.1 (mesmo dia): a janela da releitura evita também :00 (compras-status), 05:00–05:20 UTC (varreduras
+//   de Vendas) e 23:00–23:10 UTC (produtos); janelaOcupada passa a receber a data, não só o minuto.
 // v10 (30/11/2026, NFSE-1.19-B1): (1) MovEstq/Load de chave excluída responde 200 com
 //   corpo nulo, não 404: confirmado pela lista do Alvo filtrada pela chave (vazia), vira
 //   rastreio_nf.status 'nao_encontrada' em vez de falha/estacionado. (2) B2 lia a fila
@@ -67,9 +77,10 @@
 // =====================================================================
 
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import { cabecalhoExtra, janelaOcupada, montarItens, montarRateio } from "./detalhe.ts";
 
 // Carimbo gravado em sync_runs.observacao: prova qual versão rodou (deploy fantasma já aconteceu).
-const VERSAO = "v10-2026-11-30";
+const VERSAO = "v11.1-2026-12-17";
 const JOB_NAME = "sync-parcelas-pagar";
 const JOB_TYPE = "parcelas_pagar";
 const FILIAL = "1.01";
@@ -84,6 +95,7 @@ const MESES_ATRASADOS_MAX = 1;
 const B1_FRACAO_NF = 0.55;        // no modo "nf", B1 usa até 55% do tempo; B2 o resto
 const B1_MAX_LISTA = 60;          // no modo "lista", B1 no máximo 60 títulos
 const B2_CONCORRENCIA = 3;        // MovEstq/Load simultâneos no passo B2
+const B2_RELEITURA = 20;          // v11: lançamentos antigos sem detalhe relidos por execução
 const P_FRACAO_NF = 0.25;         // no modo "nf", o passo P usa até 25% do tempo
 const P_CONCORRENCIA = 3;         // buscas por pedido simultâneas
 const ESPERA_MIN = [15, 60, 360, 1440]; // espera após a 1ª, 2ª, 3ª e 4ª falha do mesmo item
@@ -103,6 +115,9 @@ interface Resultado {
   nf_nao_encontradas: number;
   nf_falha: number;
   vinculos_pedido: number;
+  nf_itens: number;
+  nf_rateios: number;
+  nf_releitura: number;
   reqs_meses_ok: number;
   reqs_gravadas: number;
   p_buscados: number;
@@ -682,10 +697,30 @@ async function passoB2(
     return;
   }
 
+  // v11 (NFSE-1.23): 4º, por último — lançamentos já lidos sem o detalhe (itens e rateio), da maior chave para a
+  // menor, até B2_RELEITURA por execução e fora dos minutos de outras rotinas no Alvo. Não mexe no status (marcar
+  // 'recarregar' faria a NFS-e sem título piscar entre "lançada sem título" e "não lançada" na tela).
+  let semDetalhe: Array<{ chave_movestq: number }> = [];
+  if (!janelaOcupada(new Date())) {
+    const { data: semDet, error: errDet } = await supabase
+      .from("rastreio_nf")
+      .select("chave_movestq")
+      .eq("codigo_empresa_filial", FILIAL)
+      .eq("status", "ok")
+      .is("detalhe_em", null)
+      .order("chave_movestq", { ascending: false })
+      .limit(B2_RELEITURA + 40); // folga para os bloqueados por tentativa, descartados abaixo
+    if (errDet) res.detalhes.push({ etapa: "b2_releitura", erro: errDet.message });
+    semDetalhe = (semDet ?? [])
+      .map((p: any) => ({ chave_movestq: Number(p.chave_movestq) }))
+      .filter((p) => !bloqueado(ctl, "B2", String(p.chave_movestq)))
+      .slice(0, B2_RELEITURA);
+  }
+
   const falhas: string[] = [];
-  const fila = Array.from(
-    new Set([...(doPedido ?? []), ...(prio ?? []), ...(pend ?? [])].map((p: any) => Number(p.chave_movestq))),
-  )
+  const daFila = new Set<number>([...(doPedido ?? []), ...(prio ?? []), ...(pend ?? [])].map((p: any) => Number(p.chave_movestq)));
+  const daReleitura = new Set<number>(semDetalhe.map((p) => p.chave_movestq).filter((c) => !daFila.has(c)));
+  const fila = Array.from(new Set<number>([...daFila, ...daReleitura]))
     .filter((c) => !bloqueado(ctl, "B2", String(c)))
     .map((chave_movestq) => ({ chave_movestq }));
 
@@ -787,6 +822,9 @@ async function passoB2(
         qtd_pedidos: porPedido.size,
         status: "ok",
         carregado_em: agora,
+        // v11: campos extras; detalhe_em só depois de itens e rateio gravados (abaixo)
+        ...cabecalhoExtra(mov),
+        detalhe_em: null,
       },
       { onConflict: "codigo_empresa_filial,chave_movestq" },
     );
@@ -829,6 +867,43 @@ async function passoB2(
       }
       res.vinculos_pedido += linhas.length;
     }
+
+    // v11 (NFSE-1.23): itens e rateio (classe × centro de custo) desta NF — troca as linhas, como nos vínculos.
+    // Falha aqui: o cabeçalho fica gravado com detalhe_em nulo e a releitura tenta de novo (espera crescente).
+    const linhasItem = montarItens(mov, FILIAL, chave, agora);
+    const linhasRateio = montarRateio(mov, FILIAL, chave, agora);
+    for (const [tabela, linhasDet] of [["rastreio_nf_item", linhasItem], ["rastreio_nf_rateio", linhasRateio]] as const) {
+      const { error: errDelDet } = await supabase
+        .from(tabela)
+        .delete()
+        .eq("codigo_empresa_filial", FILIAL)
+        .eq("chave_movestq", chave);
+      const { error: errInsDet } = errDelDet || linhasDet.length === 0
+        ? { error: errDelDet }
+        : await supabase.from(tabela).insert(linhasDet as any[]);
+      const errDet = errDelDet ?? errInsDet;
+      if (errDet) {
+        res.nf_falha++;
+        if (falhas.length < 20) falhas.push(`${chave}: ${tabela} ${errDet.message}`);
+        await registrarFalha(ctl, "B2", String(chave), `${tabela} ${errDet.message}`);
+        return;
+      }
+    }
+    const { error: errMarca } = await supabase
+      .from("rastreio_nf")
+      .update({ detalhe_em: agora })
+      .eq("codigo_empresa_filial", FILIAL)
+      .eq("chave_movestq", chave);
+    if (errMarca) {
+      res.nf_falha++;
+      if (falhas.length < 20) falhas.push(`${chave}: detalhe_em ${errMarca.message}`);
+      await registrarFalha(ctl, "B2", String(chave), `detalhe_em ${errMarca.message}`);
+      return;
+    }
+    res.nf_itens += linhasItem.length;
+    res.nf_rateios += linhasRateio.length;
+    if (daReleitura.has(chave)) res.nf_releitura++;
+
     res.nf_lidas++;
     await registrarSucesso(ctl, "B2", String(chave));
   };
@@ -1084,6 +1159,9 @@ Deno.serve(async (req: Request) => {
     nf_nao_encontradas: 0,
     nf_falha: 0,
     vinculos_pedido: 0,
+    nf_itens: 0,
+    nf_rateios: 0,
+    nf_releitura: 0,
     reqs_meses_ok: 0,
     reqs_gravadas: 0,
     p_buscados: 0,
@@ -1186,6 +1264,7 @@ Deno.serve(async (req: Request) => {
       modo !== "req" ? `títulos ${res.docfin_load_ok} ok/${res.docfin_load_falha} falha (faltam ${pendB1 ?? "?"})` : null,
       modo !== "req" ? `NFs ${res.nf_lidas} ok/${res.nf_falha} falha/${res.nf_nao_encontradas} excluídas (faltam ${pendB2 ?? "?"})` : null,
       modo !== "req" ? `vínculos +${res.vinculos_pedido}` : null,
+      modo !== "req" ? `detalhe: itens +${res.nf_itens} · rateios +${res.nf_rateios} · releitura ${res.nf_releitura}` : null,
       emEspera > 0 ? `em espera ${emEspera}` : null,
       estacionados > 0 ? `ESTACIONADOS ${estacionados}` : null,
       res.parado_por_watchdog ? "PARADO PELO WATCHDOG" : null,
