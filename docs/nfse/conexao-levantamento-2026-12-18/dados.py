@@ -176,3 +176,29 @@ VINCULO_MANUAL = {
 FORA_DO_PERIODO = {
     "39332": "NF 4737 de 09/06/2026 (antes do período)",
 }
+
+# Faturas de importação da Conexão (prestação de contas por processo), lidas em 18/12/2026.
+# Fonte: SharePoint Administrativo, Financeiro/02. Financeiro/01. Contas a Pagar/01. PF/PROC IMPORTACAO
+# (pastas A PAGAR e DEVOLVIDO); a do 1826 veio por e-mail do Gustavo em 10/12. Situação = ADUANAS.xlsx (05/11).
+# proc|ref_pf|nf|emissao|situacao|depositado|tributos|honorario|taxa|armazenagem|anvisa_lpco|agenciamento|saldo_pdf|nfse_honorario|nfse_taxa|obs
+FATURAS = """0126|PF007-26|4972|2026-10-01|A PAGAR|6796.64|4881.18|1621.00|852.40|349.33|0|0|-907.27|660|691|Siscomex de R$ 308,48 na fatura e R$ 154,23 no extrato da DUIMP (versão 0002) — a conferir.
+0226|PF045-26|5005|2026-10-01|A PAGAR|8697.79|6526.88|1621.00|852.40|324.41|0|0|-626.90|661|692|Financeiro: "processo OK, incluir na programação de pagamento".
+0426|PF046-26|4999|2026-10-01|DEVOLVIDO|9060.09|5919.29|1621.00|852.40|211.63|177.29|0|278.48|663|693|ICMS de R$ 5.482,48 na fatura e R$ 5.374,88 na NF 4999 (diferença de R$ 107,60).
+0526|PF063-26|5019|2026-10-14|DEVOLVIDO|14734.96|11286.67|1621.00|575.00|675.79|177.29|0|399.21|664|700|
+0626|PF064-26|5021|2026-10-14|DEVOLVIDO|14734.96|11286.67|1621.00|575.00|675.79|177.29|0|399.21|665|701|
+0726|PF065-26|5022|2026-10-14|DEVOLVIDO|15403.32|11505.03|1621.00|575.00|826.90|177.29|0|698.10|666|702|
+0826|PF066-26|5023|2026-10-14|DEVOLVIDO|15517.12|11518.83|1621.00|575.00|827.91|177.29|0|797.09|667|703|
+0926|PF068-26|5024|2026-11-06|DEVOLVIDO|15517.12|11518.81|1621.00|575.00|827.91|177.29|0|797.11|668|704|Devolução por PIX de R$ 797,11 em 06/11.
+1026|PF069-26|5029|2026-10-14|DEVOLVIDO|15517.12|11518.82|1621.00|575.00|827.91|177.29|0|797.10|669|705|
+1126|PF070-26|5030|2026-10-14|A PAGAR|14717.12|11518.84|1621.00|575.00|827.91|177.29|0|-2.92|670|706|Financeiro: "informado as divergências, aguardando correções".
+1226|PF067-26|5078|2026-10-14|DEVOLVIDO|15338.36|11764.34|1621.00|575.00|986.82|177.29|0|213.91|671|707|
+1426|PF071-26|5079|2026-10-14|DEVOLVIDO|15761.48|11764.34|1621.00|575.00|986.82|177.29|0|637.03|673|708|
+1526|PF073-26|5157|2026-11-03|DEVOLVIDO|16602.52|3856.20|1621.00|575.00|1518.44|177.29|0|8854.59|740|742|Devolução por PIX de R$ 8.854,59 em 04/11.
+1626|PF075-26|5158|2026-11-03|DEVOLVIDO|16602.52|3909.65|1621.00|575.00|1540.56|177.29|0|8779.02|739|743|Devolução por PIX de R$ 8.779,02 em 04/11.
+1726|PF074-26|5154|2026-11-03|DEVOLVIDO|16602.52|3909.65|1621.00|575.00|1540.56|177.29|0|8779.02|738|743 (é a do 1626)|A NFS-e anexada para a taxa é a 743, a mesma do 1626: a taxa de R$ 575 do 1726 não tem NFS-e própria. Devolução por PIX de R$ 8.779,02 em 04/11.
+1826|PF024-26|5120|2026-12-10|PENDENTE|13631.06|661.68|1621.00|0|285.04|150.70|5473.34|5439.30|829|—|Fatura enviada pelo Gustavo em 10/12. A NFS-e 737 não consta. O agenciamento é da Axis (NF 1467), pago pela Conexão."""
+SEM_FATURA = ["0326", "1326", "1926", "2026", "2126", "2226", "2326", "2426", "2526", "2726", "2926", "3026"]
+# NFS-e de importação da Conexão anexadas às faturas acima (a 743 aparece em duas).
+NFSE_NAS_FATURAS = {"660", "691", "661", "692", "663", "693", "664", "700", "665", "701", "666", "702", "667", "703",
+                    "668", "704", "669", "705", "670", "706", "671", "707", "673", "708", "740", "742", "739", "743",
+                    "738", "829"}
