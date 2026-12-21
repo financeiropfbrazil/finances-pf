@@ -259,6 +259,15 @@ vi.mock("@/services/nfseRecebidasService", async (original) => ({
     }) as unknown as DetalheNfse,
 }));
 
+const previaTela = vi.fn();
+const lancarTela = vi.fn();
+vi.mock("@/services/nfseTelaService", async (original) => ({
+  ...(await original<typeof import("@/services/nfseTelaService")>()),
+  saudeTela: async () => ({ estado: "ligada" }),
+  previaTela: (...a: unknown[]) => previaTela(...a),
+  lancarTela: (...a: unknown[]) => lancarTela(...a),
+}));
+
 import ComprasNotasServicoLancar from "@/pages/ComprasNotasServicoLancar";
 
 let root: Root | undefined;
@@ -336,7 +345,7 @@ describe("Lançar NFS-e — lista (passo 1)", () => {
     expect(texto()).toContain("Retenção R$ 4.252,31");
     // DL-7: faltar o boleto ou o PDF não trava mais — vira selo, não "falta"
     expect(texto()).toContain("Sem boleto");
-    expect(texto()).toContain("PDF: gerado do XML");
+    expect(texto()).toContain("Sem PDF da nota");
     expect(texto()).not.toContain("Falta boleto");
     expect(texto()).toContain("Nenhum pedido ou contrato aberto deste fornecedor");
     expect(texto()).toContain("parcelas dos contratos lidas em");
@@ -383,9 +392,9 @@ describe("Lançar NFS-e — contrato com retenção (SPSP 1918, CT 24)", () => {
     expect(texto()).not.toContain("Diferente do XML");
     await clicar("Continuar");
 
-    // 3 — anexos: XML vai junto; sem PDF vai o gerado do XML; sem boleto, a justificativa (DL-7)
+    // 3 — anexos: XML vai junto; para enviar pela tela, falta o PDF (o gerado do XML é a L3); sem boleto, a justificativa (DL-7)
     expect(texto()).toContain("NFS-e 1918 - XML oficial.xml");
-    expect(texto()).toContain("Gerado do XML");
+    expect(texto()).toContain("Falta para enviar");
     expect(texto()).toContain("Sem o boleto, a nota só vai com a justificativa");
     expect(botao("NF será lançada sem boleto").disabled).toBe(false);
     await clicar("Continuar"); // segue sem justificar: o passo 7 cobra
@@ -430,12 +439,18 @@ describe("Lançar NFS-e — contrato com retenção (SPSP 1918, CT 24)", () => {
     // 7 — resumo e conferências; sem PDF e sem boleto viram aviso; envio desligado
     expect(texto()).toContain("Contrato CT 24, parcela 4 de 5: parcela ainda livre");
     expect(texto()).toContain("Retenção igual à do XML (R$ 4.252,31)");
-    expect(texto()).toContain("Sem PDF anexado: vai o PDF gerado do XML oficial");
+    expect(texto()).toContain("Sem PDF anexado: para enviar pela tela, anexe o do fornecedor no passo 3");
     expect(texto()).toContain("Sem boleto no Hub: a nota vai sem ele");
     expect(texto()).toContain('Justificativa de ir sem boleto: "Fornecedor não emite boleto; pagamento por PIX"');
     expect(container!.querySelectorAll('[aria-label="Não confere"]').length).toBe(0);
     expect(texto()).toContain("Tudo confere nos espelhos do Hub (os avisos em amarelo não impedem o lançamento)");
+    // L1-B: contrato e retenção ficam para a L5; sem PDF anexado, não dá para enviar — nada vai ao gateway
+    expect(texto()).toContain("Nota de contrato: o envio pela tela chega com a NFSE-L5");
+    expect(texto()).toContain("Nota com retenção: o envio pela tela chega com a NFSE-L5");
+    expect(texto()).toContain("Anexe o PDF da nota no passo 3");
+    expect(botao("Pedir a prévia ao Alvo").disabled).toBe(true);
     expect(botao("Enviar ao Alvo").disabled).toBe(true);
+    expect(previaTela).not.toHaveBeenCalled();
   });
 });
 
@@ -469,6 +484,11 @@ describe("Lançar NFS-e — pedido (Waters 44234, PC 4451)", () => {
     expect(texto()).toContain("sem boleto, falta a justificativa");
     expect(container!.querySelectorAll('[aria-label="Não confere"]').length).toBe(1);
     expect(texto()).toContain("Há conferências que não batem");
+    // pedido com retenção: fica para a L5; e as conferências em vermelho também travam o envio
+    expect(texto()).toContain("Nota com retenção");
+    expect(texto()).toContain("Há conferências do Hub em vermelho");
+    expect(botao("Enviar ao Alvo").disabled).toBe(true);
+    expect(previaTela).not.toHaveBeenCalled();
   });
 });
 

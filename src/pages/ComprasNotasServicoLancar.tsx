@@ -4,13 +4,16 @@
  *   1 Escolher a NF e conferir · 2 Retenção · 3 Nota e boleto (anexos) · 4 Pedido ou contrato · 5 Rateio de classe e CC ·
  *   6 Pagamento e datas · 7 Conferir e enviar
  *
- * Esta versão só confere: lê os espelhos do Hub pelas RPCs `nfse_lancar_lista` (L2-A) e `nfse_lancar_contexto` (L2-B) e
- * não grava nada no Alvo. Anexar e remover PDF gravam só no Hub, como na tela de Notas de Serviço. "Enviar ao Alvo" fica
- * desligado até o motor (NFSE-L1).
+ * Os passos 1 a 6 conferem nos espelhos do Hub, pelas RPCs `nfse_lancar_lista` (L2-A) e `nfse_lancar_contexto` (L2-B).
+ * Anexar e remover PDF gravam só no Hub, como na tela de Notas de Serviço.
+ *
+ * NFSE-L1-B (21/12/2026): o passo 7 pede a prévia ao motor do gateway (erp-proxy v8, `/nfse-tela`) e envia ao Alvo a
+ * prévia aprovada (componente NfseEnvioAlvo). Nesta versão só nota de pedido, sem retenção e com o PDF da nota anexado
+ * (contrato e retenção são a NFSE-L5; o PDF gerado do XML, a NFSE-L3). Quem lança fica numa lista no gateway.
  *
  * NFSE-L8-D (DL-7, Pedro em 21/12/2026): o PDF da nota e o boleto no Hub deixaram de ser obrigatórios. Sem PDF anexado,
  * vai o PDF gerado do XML (gerar no Hub é a NFSE-L3); sem boleto, a nota vai com a justificativa de "NF será lançada
- * sem boleto" (15 a 150 caracteres, os mesmos da rota do gateway v7), que nesta versão fica só na tela.
+ * sem boleto" (15 a 150 caracteres, os mesmos da rota do gateway), que vai na observação do lançamento no Alvo.
  *
  * Cada conferência diz de qual espelho veio e a hora da leitura (PLANO-NFSE D6): "não lançada" é o que o Hub sabia na
  * última leitura do Alvo, não o Alvo agora.
@@ -27,7 +30,6 @@ import {
   Loader2,
   RefreshCw,
   Search,
-  Send,
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -38,6 +40,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { AreaAnexos, Aviso, ESTADO, LeituraBoleto, Regua, type EstadoEtapa } from "@/components/nfse/NfseDetalheEtapas";
+import { NfseEnvioAlvo } from "@/components/nfse/NfseEnvioAlvo";
 import { buscarDetalheNfse, buscarXmlNfse, type DetalheNfse } from "@/services/nfseRecebidasService";
 import {
   contextoLancamento,
@@ -174,8 +177,9 @@ function chipsDaNota(n: NotaParaLancar): { texto: string; tom: Tom }[] {
     });
   else c.push({ texto: "Sem pedido nem contrato", tom: "trava" });
   if ((n.retencao.total ?? 0) > 0) c.push({ texto: `Retenção ${formatCurrency(n.retencao.total)}`, tom: "atencao" });
-  // DL-7: faltar o PDF ou o boleto não trava — sem PDF vai o gerado do XML; sem boleto, com justificativa.
-  c.push(n.anexos.nf > 0 ? { texto: "PDF da nota no Hub", tom: "ok" } : { texto: "PDF: gerado do XML", tom: "neutro" });
+  // DL-7: faltar o boleto não trava (vai com justificativa). O PDF da nota, para enviar pela tela, tem de estar anexado
+  // até a NFSE-L3 (o PDF gerado do XML).
+  c.push(n.anexos.nf > 0 ? { texto: "PDF da nota no Hub", tom: "ok" } : { texto: "Sem PDF da nota", tom: "atencao" });
   c.push(n.anexos.boleto > 0 ? { texto: "Boleto no Hub", tom: "ok" } : { texto: "Sem boleto", tom: "atencao" });
   if (n.trava && n.vinculo !== "nenhum") c.push({ texto: "Trava", tom: "trava" });
   return c;
@@ -352,8 +356,7 @@ function SemBoleto({ justificativa, onSalvar }: { justificativa: string | null; 
         </>
       )}
       <Lido>
-        A justificativa vai na observação do lançamento no Alvo, com quem lançou e quando. Nesta versão ela fica só nesta
-        tela: o envio ao Alvo chega com o motor de lançamento (NFSE-L1).
+        A justificativa vai na observação do lançamento no Alvo, com quem lançou e quando.
       </Lido>
       <Dialog open={aberto} onOpenChange={setAberto}>
         <DialogContent>
@@ -490,6 +493,12 @@ const ComprasNotasServicoLancar = () => {
     queryClient.invalidateQueries({ queryKey: ["nfse-detalhe", chave] });
     queryClient.invalidateQueries({ queryKey: ["nfse-lancar-lista"] });
   };
+  // NFSE-L1-B: notas lançadas no Alvo nesta sessão da tela (chave da nota → lançamento), para não enviar de novo.
+  const [lancadasAqui, setLancadasAqui] = useState<Record<string, number>>({});
+  const marcarLancada = (movestq: number) => {
+    if (chave) setLancadasAqui((m) => ({ ...m, [chave]: movestq }));
+    queryClient.invalidateQueries({ queryKey: ["nfse-lancar-lista"] });
+  };
   const reconferir = () => {
     queryClient.invalidateQueries({ queryKey: ["nfse-lancar-contexto", chave] });
     queryClient.invalidateQueries({ queryKey: ["nfse-detalhe", chave] });
@@ -590,6 +599,8 @@ const ComprasNotasServicoLancar = () => {
           anexosMudaram={anexosMudaram}
           reconferir={reconferir}
           reconferindo={contexto.isFetching || detalhe.isFetching}
+          lancadaAqui={lancadasAqui[chave] ?? null}
+          marcarLancada={marcarLancada}
         />
       )}
     </div>
@@ -897,6 +908,8 @@ function Fluxo({
   anexosMudaram,
   reconferir,
   reconferindo,
+  lancadaAqui,
+  marcarLancada,
 }: {
   passo: number;
   ir: (p: number) => void;
@@ -918,6 +931,8 @@ function Fluxo({
   anexosMudaram: () => void;
   reconferir: () => void;
   reconferindo: boolean;
+  lancadaAqui: number | null;
+  marcarLancada: (movestq: number) => void;
 }) {
   const { toast } = useToast();
   const nota = ctx.nota;
@@ -997,7 +1012,7 @@ function Fluxo({
           </div>
           <Linha
             label="Anexos no Hub"
-            valor={`PDF da nota ${anexosNf.length ? "✓" : r.tem_xml ? "— vai o gerado do XML" : "— falta"} · boleto ${anexosBoleto.length ? "✓" : "— sem boleto (com justificativa, no passo 3)"} · XML ${r.tem_xml ? "✓" : "— falta"}`}
+            valor={`PDF da nota ${anexosNf.length ? "✓" : "— falta (anexe no passo 3)"} · boleto ${anexosBoleto.length ? "✓" : "— sem boleto (com justificativa, no passo 3)"} · XML ${r.tem_xml ? "✓" : "— falta"}`}
           />
         </div>
         {fiscoOk ? (
@@ -1092,20 +1107,15 @@ function Fluxo({
           selo={
             anexosNf.length > 0
               ? { texto: "No Hub", tom: "ok" }
-              : r.tem_xml
-                ? { texto: "Gerado do XML", tom: "neutro" }
-                : { texto: "Falta", tom: "trava" }
+              : { texto: "Falta para enviar", tom: "atencao" }
           }
         >
           <AreaAnexos chave={nota.chave_acesso} tipo="nf" anexos={anexosNf} onMudou={anexosMudaram} />
-          {anexosNf.length === 0 && r.tem_xml && (
+          {anexosNf.length === 0 && (
             <Lido>
-              Sem PDF anexado, vai o PDF gerado do XML oficial (padrão DANFSe), como o Klaus já faz. Gerar o PDF aqui no Hub
-              chega na NFSE-L3. Se o fornecedor mandou o PDF, anexe: vai o anexado.
+              Para enviar pela tela, anexe o PDF que o fornecedor mandou: ele vai como anexo principal do lançamento. Gerar o
+              PDF a partir do XML oficial (padrão DANFSe) chega na NFSE-L3.
             </Lido>
-          )}
-          {anexosNf.length === 0 && !r.tem_xml && (
-            <Aviso tom="atencao">Sem PDF anexado e sem o XML no Hub: anexe o PDF que o fornecedor mandou.</Aviso>
           )}
         </SecaoAnexo>
 
@@ -1377,7 +1387,7 @@ function Fluxo({
     anexosNf.length > 0
       ? { texto: "PDF da nota anexado no Hub", ok: true, fonte: "anexos do Hub, agora" }
       : r.tem_xml
-        ? { texto: "Sem PDF anexado: vai o PDF gerado do XML oficial", ok: null, fonte: "gerar o PDF no Hub chega na NFSE-L3" }
+        ? { texto: "Sem PDF anexado: para enviar pela tela, anexe o do fornecedor no passo 3", ok: null, fonte: "o PDF gerado do XML chega na NFSE-L3" }
         : { texto: "PDF da nota: falta, e o Hub não tem o XML para gerar", ok: false, fonte: "anexos do Hub, agora" },
     ...(semBoleto
       ? [
@@ -1394,7 +1404,7 @@ function Fluxo({
   const tudoOk = conferencias.every((c) => c.ok !== false);
   const temAviso = conferencias.some((c) => c.ok === null);
   const anexosTexto = [
-    anexosNf.length ? `PDF da nota (${anexosNf.length})` : r.tem_xml ? "PDF da nota: gerado do XML" : "PDF da nota: falta",
+    anexosNf.length ? `PDF da nota (${anexosNf.length})` : "PDF da nota: falta",
     anexosBoleto.length ? `boleto (${anexosBoleto.length})` : justificativa ? "sem boleto, justificado" : "sem boleto, falta a justificativa",
     r.tem_xml ? "XML oficial" : "XML: falta",
   ].join(" · ");
@@ -1456,9 +1466,26 @@ function Fluxo({
 
       <Aviso tom={tudoOk ? "neutro" : "atencao"}>
         {tudoOk
-          ? `Tudo confere nos espelhos do Hub${temAviso ? " (os avisos em amarelo não impedem o lançamento)" : ""}. O envio ao Alvo chega com o motor de lançamento (NFSE-L1): nesta versão a tela só confere, nada é enviado.`
-          : "Há conferências que não batem (em vermelho). Corrija antes de lançar. Nesta versão a tela só confere: nada é enviado ao Alvo."}
+          ? `Tudo confere nos espelhos do Hub${temAviso ? " (os avisos em amarelo não impedem o lançamento)" : ""}. Antes de enviar, peça a prévia: o gateway confere de novo no Alvo, agora.`
+          : "Há conferências que não batem (em vermelho). Corrija antes de lançar."}
       </Aviso>
+
+      <NfseEnvioAlvo
+        chave={nota.chave_acesso}
+        numeroNota={nota.numero}
+        fornecedor={nota.prestador_nome}
+        valor={valor}
+        pedido={pedidoEscolhido?.numero ?? null}
+        ehContrato={Boolean(contratoEscolhido)}
+        comRetencao={temRet === true || xmlTotal > 0}
+        anexosNf={anexosNf}
+        anexosBoleto={anexosBoleto}
+        justificativa={justificativa}
+        vencimento={vencimento}
+        conferenciasOk={tudoOk}
+        lancadaAntes={lancadaAqui}
+        onLancada={marcarLancada}
+      />
 
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
         <div className="flex flex-wrap gap-2">
@@ -1472,9 +1499,6 @@ function Fluxo({
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" onClick={reconferir} disabled={reconferindo} className="gap-1">
             {reconferindo ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />} Conferir de novo
-          </Button>
-          <Button size="sm" disabled className="gap-1" title="Chega com o motor de lançamento (NFSE-L1)">
-            <Send className="h-4 w-4" /> Enviar ao Alvo
           </Button>
         </div>
       </div>
