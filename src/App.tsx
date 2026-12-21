@@ -23,6 +23,7 @@ import FixedAssetsItems from "./pages/FixedAssetsItems";
 import Closing from "./pages/Closing";
 import ComprasNotasFiscais from "./pages/ComprasNotasFiscais";
 import ComprasNotasServico from "./pages/ComprasNotasServico";
+import ComprasNotasServicoLancar from "./pages/ComprasNotasServicoLancar";
 import Entidades from "./pages/Entidades";
 import EntidadesUploadCodigos from "./pages/EntidadesUploadCodigos";
 import Commodatum from "./pages/Commodatum";
@@ -406,6 +407,15 @@ function AppRoutes() {
           element={
             <PermissionRoute permKey="compras.nfse.access">
               <ComprasNotasServico />
+            </PermissionRoute>
+          }
+        />
+        {/* Lançar NFS-e em 7 passos (PLANO-NFSE NFSE-L2). Só confere; gate real: RPCs nfse_lancar_* */}
+        <Route
+          path="/compras/notas-servico/lancar"
+          element={
+            <PermissionRoute permKey="compras.nfse.access">
+              <ComprasNotasServicoLancar />
             </PermissionRoute>
           }
         />

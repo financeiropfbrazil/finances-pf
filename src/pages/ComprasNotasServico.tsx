@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
+import { Link } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +15,7 @@ import {
   Clock,
   Copy,
   Download,
+  FilePlus2,
   FileSpreadsheet,
   Hash,
   Loader2,
@@ -313,11 +315,19 @@ const ComprasNotasServico = () => {
 
   return (
     <div className="space-y-6 p-6">
-      <div>
-        <h1 className="text-2xl font-bold text-foreground">Notas de Serviço (NFS-e)</h1>
-        <p className="text-muted-foreground">
-          NFS-e recebidas pelo ambiente nacional (ADN), com a situação de cada uma no fisco e no Alvo. Só leitura.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-foreground">Notas de Serviço (NFS-e)</h1>
+          <p className="text-muted-foreground">
+            NFS-e recebidas pelo ambiente nacional (ADN), com a situação de cada uma no fisco e no Alvo. Só leitura.
+          </p>
+        </div>
+        {/* NFSE-L2: os 7 passos do lançamento (nesta versão só conferem; nada vai ao Alvo) */}
+        <Button size="sm" asChild className="gap-1">
+          <Link to="/compras/notas-servico/lancar">
+            <FilePlus2 className="h-4 w-4" /> Lançar NFS-e
+          </Link>
+        </Button>
       </div>
 
       {/* Filtros de período */}
