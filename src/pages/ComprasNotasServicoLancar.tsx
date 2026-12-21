@@ -31,7 +31,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
-import { AreaAnexos, Aviso, Campo, ESTADO, LeituraBoleto, Regua, type EstadoEtapa } from "@/components/nfse/NfseDetalheEtapas";
+import { AreaAnexos, Aviso, ESTADO, LeituraBoleto, Regua, type EstadoEtapa } from "@/components/nfse/NfseDetalheEtapas";
 import { buscarDetalheNfse, buscarXmlNfse, type DetalheNfse } from "@/services/nfseRecebidasService";
 import {
   contextoLancamento,
@@ -217,6 +217,18 @@ function Rodape({
           </Button>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Rótulo e valor; o valor quebra a linha em vez de cortar (no celular, o resumo cortava fornecedor e vencimento). */
+function Linha({ label, valor, mono }: { label: string; valor: ReactNode; mono?: boolean }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <span className="shrink-0 text-muted-foreground">{label}</span>
+      <span className={cn("min-w-0 break-words text-right font-medium text-foreground", mono && "tabular-nums")}>
+        {valor ?? "—"}
+      </span>
     </div>
   );
 }
@@ -845,16 +857,16 @@ function Fluxo({
     return (
       <Painel titulo="Confira a nota" subtitulo="Os dados vêm do XML da nota no Ambiente Nacional.">
         <div className="flex flex-col gap-1.5">
-          <Campo label="Fornecedor" valor={nota.prestador_nome} />
-          <Campo label="CNPJ" valor={formatDoc(nota.prestador_doc)} mono />
-          <Campo label="NFS-e" valor={`${nota.numero ?? "—"} · emitida em ${formatDate(nota.data_emissao)}`} />
-          <Campo label="Competência" valor={formatDate(nota.competencia)} />
-          <Campo label="Valor do serviço" valor={formatCurrency(valor)} mono />
+          <Linha label="Fornecedor" valor={nota.prestador_nome} />
+          <Linha label="CNPJ" valor={formatDoc(nota.prestador_doc)} mono />
+          <Linha label="NFS-e" valor={`${nota.numero ?? "—"} · emitida em ${formatDate(nota.data_emissao)}`} />
+          <Linha label="Competência" valor={formatDate(nota.competencia)} />
+          <Linha label="Valor do serviço" valor={formatCurrency(valor)} mono />
           <div className="flex flex-col gap-0.5">
             <span className="text-muted-foreground">Serviço</span>
             <span className="whitespace-pre-line text-foreground">{detalhe.nota.descricao_servico || "—"}</span>
           </div>
-          <Campo
+          <Linha
             label="Anexos no Hub"
             valor={`PDF da nota ${anexosNf.length ? "✓" : "— falta"} · boleto ${anexosBoleto.length ? "✓" : "— falta"} · XML ${r.tem_xml ? "✓" : "— falta"}`}
           />
@@ -917,8 +929,8 @@ function Fluxo({
               ))}
             </div>
             <div className="flex flex-col gap-1.5">
-              <Campo label="Total retido" valor={formatCurrency(retTotal)} mono />
-              <Campo label="A pagar" valor={formatCurrency(aPagar)} mono />
+              <Linha label="Total retido" valor={formatCurrency(retTotal)} mono />
+              <Linha label="A pagar" valor={formatCurrency(aPagar)} mono />
             </div>
             {retDifereXml && (
               <Aviso tom="atencao">Diferente do XML ({formatCurrency(xmlTotal)}). Confira antes de seguir.</Aviso>
@@ -1074,8 +1086,27 @@ function Fluxo({
               : "O pedido não tem rateio no espelho do Hub."}
           </Aviso>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[480px] text-sm">
+          <>
+          <ul className="flex flex-col gap-2 sm:hidden" aria-label="Rateio">
+            {rateio.map((l, i) => (
+              <li key={`${l.classe}-${l.cc}-${i}`} className="rounded-md border border-border p-2.5">
+                <span className="block">
+                  <span className="tabular-nums">{l.classe ?? "—"}</span>{" "}
+                  <span className="text-xs text-muted-foreground">{l.nome_classe ?? ""}</span>
+                </span>
+                <span className="block">
+                  <span className="tabular-nums">{l.cc ?? "—"}</span>{" "}
+                  <span className="text-xs text-muted-foreground">{l.nome_cc ?? ""}</span>
+                </span>
+                <span className="mt-1 flex justify-between font-medium tabular-nums">
+                  <span>{(l.percentual ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%</span>
+                  <span>{formatCurrency(l.valor_na_nota)}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden sm:block">
+            <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-left text-xs text-muted-foreground">
                   <th className="py-2 pr-2 font-medium">Classe</th>
@@ -1104,6 +1135,7 @@ function Fluxo({
               </tbody>
             </table>
           </div>
+          </>
         )}
         {rateio.length > 0 &&
           (rateioOk ? (
@@ -1124,7 +1156,7 @@ function Fluxo({
     return (
       <Painel titulo="Pagamento e datas" subtitulo="Uma parcela, com o valor a pagar.">
         <div className="flex flex-col gap-1.5">
-          <Campo label="Valor a pagar" valor={formatCurrency(aPagar)} mono />
+          <Linha label="Valor a pagar" valor={formatCurrency(aPagar)} mono />
         </div>
         <label className="flex max-w-xs flex-col gap-1 text-xs text-muted-foreground">
           Vencimento
@@ -1138,7 +1170,7 @@ function Fluxo({
               : "Informe o vencimento do boleto."}
         </Lido>
         <div className="flex flex-col gap-1.5">
-          <Campo
+          <Linha
             label="Pagar em"
             valor={
               pagarEm
@@ -1146,8 +1178,8 @@ function Fluxo({
                 : "—"
             }
           />
-          <Campo label="Entrada" valor={`${formatDate(hoje)} (hoje)`} />
-          <Campo label="Emissão" valor={formatDate(nota.data_emissao)} />
+          <Linha label="Entrada" valor={`${formatDate(hoje)} (hoje)`} />
+          <Linha label="Emissão" valor={formatDate(nota.data_emissao)} />
         </div>
         {vencimento && vencimento < hoje && <Aviso tom="atencao">O vencimento já passou.</Aviso>}
         {pagarEm && pagarEm < hoje && vencimento >= hoje && (
@@ -1212,8 +1244,8 @@ function Fluxo({
   return (
     <Painel titulo="Conferir e enviar" subtitulo="Resumo do lançamento e o que o Hub conferiu nos espelhos dele.">
       <div className="flex flex-col gap-1.5">
-        <Campo label="Nota" valor={`${nota.prestador_nome ?? "—"} · NFS-e ${nota.numero ?? "—"} · ${formatCurrency(valor)}`} />
-        <Campo
+        <Linha label="Nota" valor={`${nota.prestador_nome ?? "—"} · NFS-e ${nota.numero ?? "—"} · ${formatCurrency(valor)}`} />
+        <Linha
           label="Vínculo"
           valor={
             parcelaEscolhida
@@ -1221,7 +1253,7 @@ function Fluxo({
               : tituloVinculo
           }
         />
-        <Campo
+        <Linha
           label="Despesa"
           valor={
             rateio.length
@@ -1234,9 +1266,9 @@ function Fluxo({
               : "—"
           }
         />
-        <Campo label="Retenção" valor={temRet ? formatCurrency(retTotal) : temRet === false ? "Não" : "—"} />
-        <Campo label="Anexos" valor={anexosTexto} />
-        <Campo
+        <Linha label="Retenção" valor={temRet ? formatCurrency(retTotal) : temRet === false ? "Não" : "—"} />
+        <Linha label="Anexos" valor={anexosTexto} />
+        <Linha
           label="Pagamento"
           valor={vencimento ? `${formatCurrency(aPagar)} · vence ${formatDate(vencimento)} · pagar em ${formatDate(pagarEm)}` : formatCurrency(aPagar)}
         />
@@ -1322,8 +1354,14 @@ function OpcoesContrato({
   onEscolher: (parcela: number) => void;
   lidoEm: string | null;
 }) {
+  const [verTodas, setVerTodas] = useState(false);
   const livres = c.parcelas.filter((p) => p.livre);
   const usadas = c.parcelas.filter((p) => !p.livre);
+  // Até 2 parcelas depois da sugerida (as anteriores livres ficam sempre à vista); o resto num botão.
+  const ancora = c.parcela_sugerida ?? livres[0]?.sequencia ?? 0;
+  const visiveis = verTodas ? livres : livres.filter((p) => p.sequencia <= ancora + 2 || p.sequencia === escolhida);
+  const escondidas = livres.length - visiveis.length;
+  const recolhe = livres.some((p) => !(p.sequencia <= ancora + 2 || p.sequencia === escolhida));
   return (
     <div className="flex flex-col gap-2" role="radiogroup" aria-label={`Contrato CT ${semZeros(c.numero)}`}>
       <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -1351,7 +1389,7 @@ function OpcoesContrato({
       {livres.length === 0 ? (
         <Aviso tom="atencao">Todas as parcelas deste contrato já têm nota.</Aviso>
       ) : (
-        livres.map((p) => (
+        visiveis.map((p) => (
           <Opcao
             key={p.sequencia}
             marcada={escolhida === p.sequencia}
@@ -1367,6 +1405,13 @@ function OpcoesContrato({
             ].filter((x): x is { texto: string; tom: Tom } => !!x)}
           />
         ))
+      )}
+      {recolhe && (
+        <div>
+          <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setVerTodas(!verTodas)}>
+            {verTodas ? "Mostrar menos parcelas" : `Ver as outras ${escondidas} parcelas livres`}
+          </Button>
+        </div>
       )}
       <Lido>Parcelas dos contratos lidas do Alvo em {formatInstanteBrt(lidoEm)}; as notas de cada parcela, com os lançamentos.</Lido>
     </div>

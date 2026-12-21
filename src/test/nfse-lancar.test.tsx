@@ -240,7 +240,7 @@ const CONTEXTO: Record<string, ContextoLancamento> = {
   },
 };
 
-const listar = vi.fn(async () => LISTA);
+const listar = vi.fn(async (_desde: string | null) => LISTA);
 vi.mock("@/services/nfseLancarService", () => ({
   listarParaLancar: (desde: string | null) => listar(desde),
   contextoLancamento: async (chave: string) => CONTEXTO[chave] ?? null,
