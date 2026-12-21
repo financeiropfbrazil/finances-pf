@@ -1,0 +1,363 @@
+<title>Lançar NFS-e</title>
+<meta name="claude:search" content="Protótipo clicável de um assistente em sete passos para lançar notas fiscais de serviço no ERP: escolher a nota com busca e filtros, retenções, anexos da nota e do boleto com opção de trocar ou de gerar o PDF da nota a partir do XML, XML oficial anexado automaticamente, entrada para nota fora do Ambiente Nacional pelo XML ou pelo PDF do fornecedor, vínculo com pedido ou contrato, rateio de classe e centro de custo, pagamento e conferência final. Visual de formulário passo a passo com uma decisão por tela, faixa azul-escura no topo e botões grandes. Também chamado de wizard, fluxo multi-step ou checklist de lançamento.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@600;700&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#eef1f7,#070f26);--panel:light-dark(#ffffff,#0f1a38);--ink:light-dark(#0f172a,#e8ecf6);--soft:light-dark(#55607a,#a3adc6);
+--line:light-dark(#dde3ee,#22305a);--blue:#0b1f4b;--blue2:light-dark(#0b1f4b,#9db4ff);--mag:#e0115f;
+--ok:light-dark(#0f766e,#5eead4);--okbg:light-dark(#e6f4f2,#0b2b2a);--warn:light-dark(#9a4d00,#fbbf24);--warnbg:light-dark(#fff4e0,#2e2108);
+--bad:light-dark(#b42318,#ff8a80);--badbg:light-dark(#fdecea,#341313);--chip:light-dark(#eef1f7,#18244a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",system-ui,sans-serif;overflow-x:clip;margin:0}
+h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;line-height:1.1;margin:0}
+.band{padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+header{background:var(--blue);color:#fff;margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + 28px);padding-bottom:22px}
+header h1{font-size:clamp(30px,5vw,44px)}
+header p{margin:6px 0 0;color:#c7d2ee;max-width:62ch}
+.wrap{max-width:920px;margin:0 auto}
+nav.steps{display:flex;gap:6px;overflow-x:auto;padding:16px 0 4px;scrollbar-width:thin}
+.st{flex:none;display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--panel);color:var(--soft);border-radius:999px;padding:6px 12px 6px 6px;font:600 14px "Red Hat Text",sans-serif;cursor:default;min-height:40px}
+.st b{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--chip);color:var(--ink);font-size:13px}
+.st.on{border-color:var(--blue2);color:var(--ink)}.st.on b{background:var(--blue);color:#fff}
+.st.done{color:var(--ink);cursor:pointer}.st.done b{background:var(--ok);color:#fff}
+main{padding-block:12px 48px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:clamp(18px,3vw,28px)}
+.card h2{font-size:clamp(22px,3vw,28px)}
+.lead{color:var(--soft);margin:6px 0 18px}
+.filtros{display:grid;grid-template-columns:minmax(0,2fr) repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:10px}
+.filtros label{font-size:13px}
+select,input[type=text],input[type=search]{font:16px "Red Hat Text",sans-serif;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);min-height:44px;width:100%}
+.contagem{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:var(--soft);font-size:14px;margin:4px 0 10px}
+.list{display:grid;gap:10px}
+.nf{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;text-align:left;width:100%;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:12px;padding:14px 16px;cursor:pointer;font:inherit}
+.nf:hover,.nf:focus-visible{border-color:var(--blue2);outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--blue2) 25%,transparent)}
+.nf .who{font-weight:600}.nf .val{font:700 18px "Red Hat Display",sans-serif;text-align:right}
+.nf .meta{color:var(--soft);font-size:14px}
+.tags{display:flex;flex-wrap:wrap;gap:6px;grid-column:1/-1}
+.tag{font-size:13px;border-radius:999px;padding:2px 10px;background:var(--chip);color:var(--ink)}
+.tag.ok{background:var(--okbg);color:var(--ok)}.tag.warn{background:var(--warnbg);color:var(--warn)}.tag.bad{background:var(--badbg);color:var(--bad)}
+.vazio{border:1px dashed var(--line);border-radius:12px;padding:22px;text-align:center;color:var(--soft)}
+.fora-cta{display:flex;justify-content:center;margin-top:16px}
+.campos{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+input[type=date]{font:16px "Red Hat Text",sans-serif;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);min-height:44px;width:100%}
+dl.kv{display:grid;grid-template-columns:minmax(110px,auto) minmax(0,1fr);gap:8px 18px;margin:0 0 18px}
+dl.kv dt{color:var(--soft)}dl.kv dd{margin:0;font-weight:500}
+.big{font:700 clamp(26px,4vw,34px) "Red Hat Display",sans-serif}
+.note{border-radius:10px;padding:12px 14px;margin:14px 0;font-weight:500}
+.note.ok{background:var(--okbg);color:var(--ok)}.note.warn{background:var(--warnbg);color:var(--warn)}.note.bad{background:var(--badbg);color:var(--bad)}
+.choice{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0 6px}
+.opt{border:1.5px solid var(--line);background:var(--panel);color:var(--ink);border-radius:12px;padding:12px 18px;min-height:48px;font:600 16px "Red Hat Text",sans-serif;cursor:pointer}
+.opt[aria-pressed=true]{border-color:var(--blue2);background:color-mix(in srgb,var(--blue2) 10%,var(--panel))}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:14px 0}
+label{display:grid;gap:4px;font-size:14px;color:var(--soft)}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid color-mix(in srgb,var(--blue2) 45%,transparent);outline-offset:2px}
+.sum{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding-top:12px;margin-top:6px}
+.slot{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px;display:grid;gap:8px}
+.slot h3{font-size:18px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}
+.arq{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}
+.arq .nome{font-weight:600;overflow-wrap:anywhere}
+.acoes{display:flex;gap:8px;flex-wrap:wrap}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:16px;text-align:center;color:var(--soft);display:grid;gap:10px;justify-items:center}
+.drop input{max-width:100%}
+.pick{border:1.5px solid var(--line);border-radius:12px;padding:14px 16px;display:grid;gap:4px;width:100%;text-align:left;background:var(--panel);color:var(--ink);font:inherit;cursor:pointer;margin-bottom:10px}
+.pick[aria-pressed=true]{border-color:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 20%,transparent)}
+.pick .t{font:700 18px "Red Hat Display",sans-serif}.pick .d{color:var(--soft)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}th{color:var(--soft);font-weight:500}td.n,th.n{text-align:right}
+.checks{list-style:none;padding:0;margin:14px 0;display:grid;gap:8px}
+.checks li{display:flex;gap:10px;align-items:flex-start}
+.checks i{flex:none;font-style:normal;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--chip);color:var(--soft);font-size:13px;font-weight:700}
+.checks li.ok i{background:var(--ok);color:#fff}
+.foot{display:flex;justify-content:space-between;gap:10px;margin-top:22px;flex-wrap:wrap}
+.btn{border:0;border-radius:12px;padding:12px 22px;min-height:48px;font:600 16px "Red Hat Text",sans-serif;cursor:pointer}
+.btn.pri{background:var(--blue);color:#fff}.btn.sec{background:var(--chip);color:var(--ink)}
+.btn.go{background:var(--mag);color:#fff}
+.btn.mini{min-height:44px;padding:8px 14px;font-size:15px}
+.btn.link{background:none;color:var(--blue2);text-decoration:underline;padding-inline:0}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.small{font-size:13px;color:var(--soft)}
+.done-card{text-align:center;display:grid;gap:10px;justify-items:center;padding-block:10px}
+.done-card .big{color:var(--mag)}
+@media(max-width:600px){.nf{grid-template-columns:1fr}.nf .val{text-align:left}.filtros{grid-template-columns:1fr 1fr}.filtros .busca{grid-column:1/-1}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+
+<header class="band"><div class="wrap">
+<h1>Lançar NFS-e</h1>
+<p>Protótipo do fluxo em 7 passos do desenho do Pedro. Notas reais pendentes no Hub em 18/12/2026; os anexos marcados "exemplo", a leitura do boleto e a nota fora da lista (no formato das notas da Medlab) são simulados, e nada é enviado ao Alvo.</p>
+</div></header>
+
+<div class="band"><div class="wrap">
+<nav class="steps" id="steps" aria-label="Passos"></nav>
+<main><section class="card" id="panel" aria-live="polite"></section>
+<p class="small" style="margin-top:14px">Pelo conector MCP, uma IA seguiria os mesmos passos: cada tela vira uma pergunta à pessoa, e o passo 7 é a prévia que ela aprova.</p>
+</main>
+</div></div>
+
+<script>
+{
+const NOMES=['Escolher a NF e conferir','Retenção','Nota e boleto (anexos)','Pedido ou contrato','Rateio de classe e CC','Pagamento e datas','Conferir e enviar'];
+const NF=[
+{id:'spsp',forn:'SPSP – Sistema de Prestação de Serviços Padronizados',cnpj:'66.494.923/0001-55',num:'1918',emis:'2026-12-15',desc:'Ref. dezembro/2026 — limpeza, São José do Rio Preto',valor:19641.15,
+ ret:{iss:982.06,irrf:196.41,inss:2160.53,csrf:913.31},venc:'2026-12-30',tipo:'contrato',anx:{nf:null,bol:null},
+ vinc:[{t:'Contrato CT 24',d:'Parcela 4 de 12 · vence 30/12/2026 · R$ 19.641,15',ok:'Parcela livre e com o mesmo valor da nota.'},{t:'Contrato CT 24',d:'Parcela 5 de 12 · vence 30/01/2027 · R$ 19.641,15',ok:'Parcela livre, mas é de janeiro.'}],
+ info:'Parcelas 2 e 3 já têm nota (173241 e 1095).',
+ rateio:{classe:'21.12 Serviços de limpeza geral',ccs:[['00010.00002.00001','Administrativo',100]]}},
+{id:'manuela',forn:'Manuela Horta de Castro Ltda',cnpj:'conforme a nota',num:'5',emis:'2026-12-18',desc:'Consultoria em controle de qualidade microbiológico, 16/11 a 11/12/2026',valor:21700,
+ ret:null,venc:'2026-12-30',tipo:'contrato',anx:{nf:null,bol:null},
+ vinc:[{t:'Contrato CT 47',d:'Parcela 2 de 6 · vence 30/12/2026 · R$ 21.700,00',ok:'Parcela livre e com o mesmo valor da nota.'}],
+ info:'A parcela 1 foi paga com duas notas de R$ 10.850,00.',
+ rateio:{classe:'20.04 Serviços de controle de qualidade',ccs:[['00010.00003.00002','Controle da qualidade',100]]}},
+{id:'socialmed',forn:'Socialmed Health Marketing Ltda',cnpj:'69.254.146/0001-60',num:'10',emis:'2026-12-17',desc:'Audiovisual e marketing — serviços de outubro/2026',valor:2500,
+ ret:null,venc:'2026-12-28',tipo:'contrato',anx:{nf:null,bol:null},
+ aviso4:'A nota é de outubro, mas as parcelas de novembro e dezembro estão livres. Confira qual ela paga.',
+ vinc:[{t:'Contrato CT 44',d:'Parcela 1 de 6 · vence 17/11/2026 · R$ 2.500,00',ok:'Parcela livre; a mais antiga em aberto.'},{t:'Contrato CT 44',d:'Parcela 2 de 6 · vence 17/12/2026 · R$ 2.500,00',ok:'Parcela livre.'}],
+ rateio:{classe:'14.04 Congressos e feiras',ccs:[['00007.00001.00002','Marketing e comunicação',100]]}},
+{id:'ska',forn:'SKA Automação de Engenharias Ltda',cnpj:'81.329.823/0009-14',num:'11235',emis:'2026-12-09',desc:'Suporte técnico SolidWorks — cita o pedido 0004495',valor:10000,
+ ret:{iss:0,irrf:150,inss:0,csrf:100},venc:'2027-01-08',tipo:'pedido',semBoleto:true,
+ anx:{nf:{nome:'SKA AUTOMACAO - NF 11235 - PC 4495 - S.BOLETO.pdf',quando:'18/12/2026',ex:true},bol:null},
+ vinc:[{t:'Pedido 4495',d:'Aprovado · saldo R$ 55.000,00 · citado na nota',ok:'Cobre a nota; a NFS-e 11258 (R$ 45.000,00) completa o pedido.'}],
+ aviso6:'O pedido 4495 prevê 18 parcelas, e a nota vem com o valor cheio. Confirme com Compras como pagar.',
+ rateio:{classe:'26.03 P&D — software',ccs:[['00008.00002.00005','HV-05 Mitral Valve SE',50],['00008.00002.00019','Endoprótese',50]]}},
+{id:'waters',forn:'Waters Technologies do Brasil Ltda',cnpj:'00.158.141/0001-37',num:'44234',emis:'2026-12-03',desc:'Instalação IQ/OQ — cita a PO 4451',valor:14495.78,
+ ret:{iss:0,irrf:0,inss:0,csrf:674.06},venc:'2027-01-04',tipo:'pedido',
+ anx:{nf:{nome:'WATERS TECHN - NFSE 44234 - PC 4451 - LABORATORIO.pdf',quando:'17/12/2026',ex:true},bol:{nome:'BOLETO WATERS 44234.pdf',quando:'17/12/2026',ex:true}},
+ vinc:[{t:'Pedido 4451',d:'Aprovado · saldo R$ 14.495,78 · mesmo valor da nota',ok:'Valor igual e citado na nota.'}],
+ rateio:{classe:'19.02 Manutenção de equipamentos',ccs:[['00008.00001.00002','Laboratório',100]]}},
+{id:'rt',forn:'Rodrigues & Trovon Suporte em TI Ltda',cnpj:'32.480.176/0001-84',num:'458',emis:'2026-12-10',desc:'Suporte em informática',valor:350,
+ ret:null,venc:'2026-12-30',tipo:'pedido',anx:{nf:null,bol:null},
+ trava:'Pedido 3135 sem saldo: as 12 parcelas de R$ 350,00 já foram usadas (a última foi a NFS-e 415, de 01/12). Peça um pedido novo a Compras.',
+ info:'O fornecedor emitiu dois lotes de notas em dezembro (01/12 e 10/12). Pode ser cobrança em dobro.',
+ vinc:[{t:'Pedido 3135',d:'Aprovado · saldo R$ 0,00',ok:''}],
+ rateio:{classe:'—',ccs:[]}},
+{id:'zap',forn:'Zapsign Processamento de Dados Ltda',cnpj:'37.058.073/0001-44',num:'394979',emis:'2026-12-11',desc:'Assinatura de serviço de assinatura eletrônica',valor:1198.80,
+ ret:null,venc:'2026-12-30',tipo:'sem',anx:{nf:null,bol:null},
+ trava:'Nenhum pedido ou contrato aberto deste fornecedor. Peça um pedido a Compras.',
+ vinc:[],rateio:{classe:'—',ccs:[]}}];
+
+const brl=v=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const dt=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const fmt=d=>d.toLocaleDateString('pt-BR');
+const terca=d=>{const x=new Date(d);while(x.getDay()!==2)x.setDate(x.getDate()-1);return x};
+const totRet=r=>r?Math.round((r.iss+r.irrf+r.inss+r.csrf)*100)/100:0;
+const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const falta=n=>!n.anx.nf||!n.anx.bol;
+
+const F={q:'',vinc:'',sit:'',ret:'',emis:'',ord:'antigas'};
+let S={};
+function novo(){S={step:1,done:new Set(),nf:null,temRet:null,ret:null,anx:{nf:null,bol:null,xml:null},trocando:null,vendo:null,vinc:0,enviado:false,checks:0,confirmar:false,fora:null,extra:null}}
+novo();
+const nf=()=>S.nf==='fora'?S.extra:NF.find(n=>n.id===S.nf);
+
+// Nota fora do Ambiente Nacional: exemplo no formato das notas da Medlab de nov/dez (pedido 5421, IRRF 1,5% + PIS/COFINS/CSLL 4,65%).
+const MEDLAB={id:'fora',fora:true,forn:'Medlab Produtos Diagnósticos Ltda',cnpj:'55.405.955/0001-10',num:'142950 (exemplo)',emis:'2026-12-21',desc:'Serviços de controle de qualidade (exemplo)',valor:1374.09,
+ ret:{iss:0,irrf:20.61,inss:0,csrf:63.89},venc:'2027-01-20',tipo:'pedido',anx:{nf:null,bol:null},
+ vinc:[{t:'Pedido 5421',d:'Aprovado · saldo R$ 55.656,51',ok:'Pedido aberto deste fornecedor, achado pelo CNPJ.'}],
+ rateio:{classe:'20.04 Serviços de controle de qualidade',ccs:[['00010.00003.00002','Controle da qualidade',100]]}};
+const dig=s=>String(s).replace(/\D/g,'');
+const numBR=s=>{const v=parseFloat(String(s).replace(/\./g,'').replace(',','.'));return isNaN(v)?0:v};
+const camposOk=()=>{const c=S.fora.c;return dig(c.cnpj).length===14&&c.num.trim()&&c.emis&&numBR(c.valor)>0&&c.desc.trim()};
+function foraNovo(){S.fora={buscou:false,modo:null,xml:null,pdf:null,lido:false,c:{cnpj:'',num:'',emis:'',valor:'',desc:''}}}
+function entrarFora(){const f=S.fora;let n;
+ if(f.modo==='xml'){n={...MEDLAB,origem:'xml'};S.anx={nf:null,bol:null,xml:{nome:f.xml,quando:fmt(new Date())}}}
+ else{const c=f.c,mesmo=dig(c.cnpj)===dig(MEDLAB.cnpj);
+  n={...MEDLAB,origem:'pdf',cnpj:c.cnpj,num:c.num.trim(),emis:c.emis,valor:numBR(c.valor),desc:c.desc.trim(),ret:null};
+  if(!mesmo)Object.assign(n,{forn:'Fornecedor do CNPJ '+c.cnpj+' (nome vem do cadastro do Alvo)',tipo:'sem',vinc:[],trava:'Nenhum pedido ou contrato aberto para este CNPJ. Peça um pedido a Compras.',rateio:{classe:'—',ccs:[]}});
+  S.anx={nf:{nome:f.pdf,quando:fmt(new Date())},bol:null,xml:null}}
+ S.extra=n;S.ret=n.ret?{...n.ret}:{iss:0,irrf:0,inss:0,csrf:0};S.temRet=null;S.vinc=0;S.nf='fora'}
+
+function foraTela(){const f=S.fora;
+ let h=`<h2>Nota fora da lista</h2><p class="lead">A lista mostra as notas que o Hub recebeu do Ambiente Nacional. Esta ainda não chegou lá.</p>
+ <div class="slot"><h3>1. Procurar de novo</h3><p class="small">Nota nova pode levar 1 a 2 dias para chegar. O Hub lê o Ambiente Nacional a cada 30 minutos, das 7h às 18h30, em dias úteis.</p>
+ ${f.buscou?'<div class="note warn" style="margin:0">Não encontrada no Ambiente Nacional agora (simulação).</div>':'<span><button class="btn sec mini" data-a="buscar">Procurar agora</button></span>'}</div>`;
+ if(f.buscou){
+  h+=`<div class="slot"><h3>2. O que o fornecedor mandou?</h3><div class="choice" style="margin:0"><button class="opt" data-modo="xml" aria-pressed="${f.modo==='xml'}">O XML da nota</button><button class="opt" data-modo="pdf" aria-pressed="${f.modo==='pdf'}">Só o PDF</button></div>`;
+  if(f.modo==='xml'){
+   if(!f.xml)h+=`<div class="drop"><label for="f-xml">Arraste o XML ou escolha o arquivo<input type="file" id="f-xml" data-fora="xml" accept=".xml,application/xml,text/xml"></label><button class="btn sec mini" data-a="simxml">Simular XML</button></div>
+   <p class="small">Cada prefeitura tem um formato de XML. Se o Hub não reconhecer o arquivo, ele pede os dados, como no caminho do PDF.</p>`;
+   else h+=`<div class="arq"><span><span class="nome">${esc(f.xml)}</span><br><span class="small">Lido pelo Hub (simulação)</span></span><span class="acoes"><button class="btn sec mini" data-a="trocarxml">Trocar</button></span></div>
+   <dl class="kv" style="margin:0"><dt>Fornecedor</dt><dd>${esc(MEDLAB.forn)}</dd><dt>CNPJ</dt><dd>${MEDLAB.cnpj}</dd><dt>NFS-e</dt><dd>${MEDLAB.num} · emitida em ${fmt(dt(MEDLAB.emis))}</dd><dt>Valor</dt><dd>${brl(MEDLAB.valor)}</dd><dt>Retenção</dt><dd>IRRF ${brl(MEDLAB.ret.irrf)} · PIS/COFINS/CSLL ${brl(MEDLAB.ret.csrf)}</dd></dl>`;
+  }
+  if(f.modo==='pdf'){const c=f.c;
+   h+=f.pdf?`<div class="arq"><span><span class="nome">${esc(f.pdf)}</span><br><span class="small">${f.lido?'O Hub leu o PDF e preencheu os campos (simulação). Confira e corrija.':'Preencha os dados com o PDF aberto ao lado.'}</span></span><span class="acoes"><button class="btn sec mini" data-a="trocarpdf">Trocar</button></span></div>`
+    :`<div class="drop"><label for="f-pdf">Arraste o PDF da nota ou escolha o arquivo<input type="file" id="f-pdf" data-fora="pdf" accept="application/pdf"></label><button class="btn sec mini" data-a="simpdf">Simular PDF</button></div>`;
+   if(f.pdf)h+=`<div class="campos">
+   <label for="c-cnpj">CNPJ do fornecedor<input type="text" id="c-cnpj" data-c="cnpj" value="${esc(c.cnpj)}" inputmode="numeric"></label>
+   <label for="c-num">Número da nota<input type="text" id="c-num" data-c="num" value="${esc(c.num)}"></label>
+   <label for="c-emis">Data de emissão<input type="date" id="c-emis" data-c="emis" value="${esc(c.emis)}"></label>
+   <label for="c-valor">Valor do serviço (antes das retenções)<input type="text" id="c-valor" data-c="valor" value="${esc(c.valor)}" inputmode="decimal"></label>
+   <label for="c-desc" style="grid-column:1/-1">Serviço<input type="text" id="c-desc" data-c="desc" value="${esc(c.desc)}"></label></div>
+   <p class="small">As retenções você confere no passo 2.</p>`;
+  }
+  h+='</div>';
+  if(f.modo)h+=`<div class="note warn">A nota vai marcada como "não conferida no fisco". O Hub segue procurando no Ambiente Nacional e liga as duas quando ela chegar.</div>`;
+ }
+ const ok=f.modo==='xml'?!!f.xml:f.modo==='pdf'?!!(f.pdf&&camposOk()):false;
+ return h+`<div class="foot"><button class="btn sec" data-a="sairfora">Voltar à lista</button><button class="btn pri" data-a="entrarfora" ${ok?'':'disabled'}>Continuar</button></div>`}
+const P=document.getElementById('panel'),ST=document.getElementById('steps');
+
+function tags(n){const t=[];
+ t.push(n.tipo==='contrato'?['Contrato','']:n.tipo==='pedido'?['Pedido','']:['Sem pedido nem contrato','bad']);
+ if(n.ret)t.push(['Retenção','warn']);
+ t.push(n.anx.nf?['PDF da nota no Hub','ok']:['PDF da nota: gerar do XML','']);
+ t.push(n.anx.bol?['Boleto no Hub','ok']:[n.semBoleto?'Sem boleto (fornecedor)':'Falta boleto','warn']);
+ if(n.trava&&n.tipo!=='sem')t.push(['Trava','bad']);
+ return t.map(([x,c])=>`<span class="tag ${c}">${x}</span>`).join('')}
+
+function filtrar(){
+ const q=norm(F.q.trim()),hoje=new Date();
+ let L=NF.filter(n=>{
+  if(q&&!norm(n.forn+' '+n.cnpj+' '+n.num).includes(q))return false;
+  if(F.vinc&&n.tipo!==F.vinc)return false;
+  if(F.sit==='pronta'&&(n.trava||falta(n)))return false;
+  if(F.sit==='anexo'&&!falta(n))return false;
+  if(F.sit==='trava'&&!n.trava)return false;
+  if(F.ret==='com'&&!n.ret)return false;
+  if(F.ret==='sem'&&n.ret)return false;
+  if(F.emis==='7'&&(hoje-dt(n.emis))/864e5>7)return false;
+  if(F.emis==='dez'&&!n.emis.startsWith('2026-12'))return false;
+  return true});
+ L.sort(F.ord==='valor'?(a,b)=>b.valor-a.valor:F.ord==='recentes'?(a,b)=>b.emis.localeCompare(a.emis):(a,b)=>a.emis.localeCompare(b.emis));
+ return L}
+function lista(){const L=filtrar(),el=document.getElementById('lista'),ct=document.getElementById('ct');if(!el)return;
+ ct.innerHTML=`<span>${L.length} de ${NF.length} notas · ${brl(L.reduce((s,n)=>s+n.valor,0))}</span>${Object.entries(F).some(([k,v])=>k!=='ord'&&v)?'<button class="btn link" data-a="limpar">Limpar filtros</button>':''}`;
+ el.innerHTML=L.length?L.map(x=>`<button class="nf" data-nf="${x.id}"><span class="who">${esc(x.forn)}</span><span class="val">${brl(x.valor)}</span><span class="meta">NFS-e ${x.num} · emitida em ${fmt(dt(x.emis))}</span><span></span><span class="tags">${tags(x)}</span></button>`).join(''):'<div class="vazio">Nenhuma nota com esses filtros.</div>'}
+
+function steps(){ST.innerHTML=NOMES.map((x,i)=>{const k=i+1,c=k===S.step?'on':S.done.has(k)?'done':'';return `<button class="st ${c}" data-s="${k}" ${c==='done'?'':'tabindex="-1"'} aria-current="${k===S.step?'step':'false'}"><b>${S.done.has(k)&&k!==S.step?'✓':k}</b>${x}</button>`}).join('')}
+function foot(prev,next,label='Continuar',extra=''){return `<div class="foot">${prev?'<button class="btn sec" data-a="back">Voltar</button>':'<span></span>'}<span style="display:flex;gap:10px;flex-wrap:wrap">${extra}<button class="btn pri" data-a="next" ${next?'':'disabled'}>${label}</button></span></div>`}
+const opts=(id,l,o)=>`<label for="${id}">${l}<select id="${id}" data-f="${id.slice(2)}">${o.map(([v,t])=>`<option value="${v}" ${F[id.slice(2)]===v?'selected':''}>${t}</option>`).join('')}</select></label>`;
+
+function slot(k,titulo){const a=S.anx[k],n=nf(),liq=n.valor-totRet(S.temRet?S.ret:null);
+ let h=`<div class="slot"><h3>${titulo}${a?'<span class="tag ok">No Hub</span>':'<span class="tag warn">Falta</span>'}</h3>`;
+ if(a&&S.trocando!==k){
+  h+=`<div class="arq"><span><span class="nome">${esc(a.nome)}</span><br><span class="small">Anexado em ${a.quando}${a.ex?' (exemplo)':''}${a.gerado?' · gerado pelo Hub a partir do XML oficial':''}</span></span><span class="acoes"><button class="btn sec mini" data-a="ver" data-k="${k}">Ver</button><button class="btn sec mini" data-a="trocar" data-k="${k}">Trocar</button></span></div>`;
+  if(S.vendo===k)h+=`<p class="small">Abriria o PDF em nova aba, com link válido por 5 minutos (no protótipo não há arquivo).</p>`;
+  if(k==='bol')h+=`<p class="small" style="color:var(--ok)">Lido do boleto: ${brl(liq)}, vence ${fmt(dt(n.venc))} (simulação).</p>`;
+ }else{
+  if(k==='nf'&&!n.fora)h+=`<p class="small">O Hub tem o XML desta nota: o PDF pode ser gerado na hora, no padrão DANFSe, ou você anexa o PDF que o fornecedor mandou.</p>`;
+  if(k==='nf'&&n.fora)h+=`<p class="small">Nota fora do Ambiente Nacional: anexe o PDF que o fornecedor mandou. O Hub não gera PDF a partir de um XML que o fisco não confirmou.</p>`;
+  h+=`<div class="drop">${k==='nf'&&!n.fora?'<button class="btn pri mini" data-a="gerar">Gerar PDF a partir do XML</button>':''}<label for="f-${k}">${k==='nf'&&!n.fora?'Ou arraste o PDF do fornecedor':'Arraste o PDF ou escolha o arquivo'}<input type="file" id="f-${k}" data-k="${k}" accept="application/pdf"></label><span class="acoes"><button class="btn sec mini" data-a="simular" data-k="${k}">Simular anexo</button>${S.trocando===k?'<button class="btn link" data-a="cancelar">Cancelar troca</button>':''}</span></div>`;
+  if(S.trocando===k)h+=`<p class="small">O arquivo novo substitui o atual; o anterior fica no histórico da nota.</p>`;
+  if(k==='bol'&&n.semBoleto)h+=`<p class="small">O arquivo da nota diz "sem boleto". Peça o boleto ao fornecedor.</p>`;
+ }
+ return h+'</div>'}
+
+const R={
+1(){const n=nf();
+ if(!n&&S.fora)return foraTela();
+ if(!n)return `<h2>Escolha a nota</h2><p class="lead">NFS-e recebidas e ainda não lançadas no Alvo.</p>
+ <div class="filtros"><label class="busca" for="f-q">Buscar<input type="search" id="f-q" data-f="q" value="${esc(F.q)}" placeholder="Fornecedor, CNPJ ou nº da nota"></label>
+ ${opts('f-vinc','Vínculo',[['','Todos'],['contrato','Contrato'],['pedido','Pedido'],['sem','Sem pedido nem contrato']])}
+ ${opts('f-sit','Situação',[['','Todas'],['pronta','Pronta para seguir'],['anexo','Falta anexo'],['trava','Com trava']])}
+ ${opts('f-ret','Retenção',[['','Todas'],['com','Com retenção'],['sem','Sem retenção']])}
+ ${opts('f-emis','Emissão',[['','Qualquer data'],['7','Últimos 7 dias'],['dez','Dezembro/2026']])}
+ ${opts('f-ord','Ordenar',[['antigas','Mais antigas primeiro'],['recentes','Mais recentes primeiro'],['valor','Maior valor']])}</div>
+ <div class="contagem" id="ct"></div><div class="list" id="lista"></div>
+ <div class="fora-cta"><button class="btn sec" data-a="fora">A nota não está na lista</button></div>`;
+ return `<h2>Confira a nota</h2><p class="lead">${n.fora?(n.origem==='xml'?'Os dados vêm do XML que o fornecedor mandou.':'Os dados foram preenchidos a partir do PDF do fornecedor.'):'Os dados vêm do XML da nota.'}</p>
+ <dl class="kv"><dt>Fornecedor</dt><dd>${esc(n.forn)}</dd><dt>CNPJ</dt><dd>${n.cnpj}</dd><dt>NFS-e</dt><dd>${n.num} · emitida em ${fmt(dt(n.emis))}</dd><dt>Serviço</dt><dd>${esc(n.desc)}</dd><dt>Valor</dt><dd class="big">${brl(n.valor)}</dd>
+ <dt>Anexos no Hub</dt><dd>PDF da nota ${S.anx.nf?'✓':'— falta'} · boleto ${S.anx.bol?'✓':'— falta'} · ${n.fora?(S.anx.xml?'XML do fornecedor ✓':'sem XML'):'XML ✓'}</dd></dl>
+ ${n.fora?'<div class="note warn">Não conferida no fisco: a nota não está no Ambiente Nacional.</div>':''}
+ <div class="note ok">Conferido no Alvo agora: a nota ainda não foi lançada.</div>
+ ${foot(true,true,'Está certo')}`},
+2(){const n=nf(),x=S.ret;
+ let h=`<h2>A nota tem retenção?</h2><p class="lead">${n.fora&&n.origem==='pdf'?'Confira no PDF se a nota tem retenção.':n.ret?(n.fora?'O XML do fornecedor':'O XML')+' informa retenção. Confira e ajuste se precisar.':'O XML não informa retenção.'}</p>
+ <div class="choice"><button class="opt" data-ret="1" aria-pressed="${S.temRet===true}">Sim</button><button class="opt" data-ret="0" aria-pressed="${S.temRet===false}">Não</button></div>`;
+ if(S.temRet){const t=totRet(x),xml=totRet(n.ret);
+  h+=`<div class="grid2">${[['iss','ISS retido'],['irrf','IRRF'],['inss','INSS'],['csrf','PIS/COFINS/CSLL']].map(([k,l])=>`<label for="r-${k}">${l}<input type="text" inputmode="decimal" id="r-${k}" data-r="${k}" value="${x[k].toFixed(2).replace('.',',')}"></label>`).join('')}</div>
+  <div class="sum"><span>Total retido <b>${brl(t)}</b></span><span>A pagar <b class="big">${brl(n.valor-t)}</b></span></div>
+  ${n.ret&&Math.abs(t-xml)>.005?`<div class="note warn">Diferente do XML (${brl(xml)}). Confira antes de seguir.</div>`:''}`}
+ if(S.temRet===false&&n.ret)h+=`<div class="note warn">O XML informa ${brl(totRet(n.ret))} de retenção. Tem certeza?</div>`;
+ return h+foot(true,S.temRet!==null)},
+3(){const n=nf(),ok=S.anx.nf&&S.anx.bol;
+ const verde=ok&&!n.trava&&!n.aviso4&&!n.aviso6&&!n.fora;
+ if(n.fora)return `<h2>Nota e boleto</h2><p class="lead">Vão para o Alvo o PDF da nota (o principal), o boleto e, se houver, o XML do fornecedor.</p>${slot('nf','PDF da nota')}${slot('bol','Boleto')}
+ ${S.anx.xml?`<div class="slot"><h3>XML do fornecedor<span class="tag warn">Não conferido no fisco</span></h3><div class="arq"><span><span class="nome">${esc(S.anx.xml.nome)}</span><br><span class="small">Mandado pelo fornecedor · vai junto com o lançamento</span></span></div></div>`
+  :`<div class="slot"><h3>XML da nota<span class="tag">Sem XML</span></h3><p class="small">O fornecedor não mandou o XML. O lançamento segue sem ele; se chegar depois, anexe aqui.</p><span><button class="btn sec mini" data-a="simxml3">Simular XML</button></span></div>`}`+foot(true,!!ok);
+ return `<h2>Nota e boleto</h2><p class="lead">Três arquivos vão para o Alvo com o lançamento: o PDF da nota (o principal), o boleto e o XML oficial.</p>${slot('nf','PDF da nota')}${slot('bol','Boleto')}
+ <div class="slot"><h3>XML oficial da nota<span class="tag ok">No Hub</span></h3><div class="arq"><span><span class="nome">NFS-e ${n.num} - XML oficial.xml</span><br><span class="small">Baixado do Ambiente Nacional da NFS-e · vai junto automaticamente</span></span></div><p class="small">É o documento fiscal válido; o PDF é a representação dele. Não precisa fazer nada aqui.</p></div>
+ <p class="small">Se o boleto vier no mesmo PDF da nota, como na Localiza, o Hub separa os dois sozinho.</p>`+foot(true,!!ok,'Continuar',verde?'<button class="btn go" data-a="atalho">Tudo confere: ir ao resumo</button>':'')},
+4(){const n=nf();
+ let h=`<h2>Pedido ou contrato</h2><p class="lead">A quem esta nota pertence.</p>`;
+ if(n.trava)return h+`<div class="note bad">${esc(n.trava)}</div>${n.info?`<p class="small">${esc(n.info)}</p>`:''}<button class="btn sec" data-a="compras">Avisar Compras</button><div id="av"></div>`+foot(true,false);
+ h+=n.vinc.map((v,i)=>`<button class="pick" data-v="${i}" aria-pressed="${S.vinc===i}"><span class="t">${esc(v.t)}</span><span class="d">${esc(v.d)}</span><span class="small">${esc(v.ok)}</span></button>`).join('');
+ if(n.aviso4)h+=`<div class="note warn">${esc(n.aviso4)}</div>`;
+ if(n.info)h+=`<p class="small">${esc(n.info)}</p>`;
+ return h+foot(true,true,'Vincular')},
+5(){const n=nf();
+ const rows=n.rateio.ccs.map(([c,nm,p])=>`<tr><td>${c}</td><td>${esc(nm)}</td><td class="n">${p}%</td><td class="n">${brl(n.valor*p/100)}</td></tr>`).join('');
+ return `<h2>Rateio de classe e CC</h2><p class="lead">Vem do ${esc(n.vinc[S.vinc].t.toLowerCase())}.</p>
+ <dl class="kv"><dt>Classe</dt><dd>${esc(n.rateio.classe)}</dd></dl>
+ <div class="scroll"><table><thead><tr><th>Centro de custo</th><th>Nome</th><th class="n">%</th><th class="n">Valor</th></tr></thead><tbody>${rows}</tbody></table></div>
+ <div class="note ok">Soma = ${brl(n.valor)} = valor da nota.</div>
+ <p class="small">Alterar a classe ou o centro de custo só com permissão; o Hub avisa quando ficar diferente do ${n.tipo}.</p>`+foot(true,true,'Confirmar')},
+6(){const n=nf(),v=dt(n.venc),pg=terca(v),liq=n.valor-totRet(S.temRet?S.ret:null);
+ return `<h2>Pagamento e datas</h2><p class="lead">Uma parcela, com o valor a pagar.</p>
+ <dl class="kv"><dt>Valor a pagar</dt><dd class="big">${brl(liq)}</dd><dt>Vencimento</dt><dd>${fmt(v)} (do boleto)</dd><dt>Pagar em</dt><dd>${fmt(pg)} — terça-feira anterior ao vencimento</dd><dt>Entrada</dt><dd>${fmt(new Date())} (hoje)</dd><dt>Emissão</dt><dd>${fmt(dt(n.emis))}</dd></dl>
+ ${n.aviso6?`<div class="note warn">${esc(n.aviso6)}</div>`:''}`+foot(true,true,'Confirmar')},
+7(){const n=nf(),liq=n.valor-totRet(S.temRet?S.ret:null),v=n.vinc[S.vinc];
+ if(S.enviado)return `<div class="done-card"><h2>Pronto</h2><span class="big">Protótipo: nada foi enviado</span><p class="lead">No Hub de verdade, aqui apareceria o número do lançamento no Alvo e o título a pagar.</p><button class="btn pri" data-a="outra">Lançar outra nota</button></div>`;
+ const C=['A nota ainda não está lançada no Alvo',`${v.t}: ${n.tipo==='contrato'?'parcela ainda livre':'saldo suficiente'}`,'Soma das classes igual ao valor da nota',`Valor a pagar = valor − retenções (${brl(liq)})`,n.fora?(S.anx.xml?'PDF da nota (principal), boleto e XML do fornecedor anexados':'PDF da nota (principal) e boleto anexados; sem XML'):'PDF da nota (principal), boleto e XML anexados','Vencimento e data de pagamento dentro da regra'];
+ return `<h2>Conferir e enviar</h2>
+ <dl class="kv"><dt>Nota</dt><dd>${esc(n.forn)} · NFS-e ${n.num} · ${brl(n.valor)}</dd><dt>Vínculo</dt><dd>${esc(v.t)} — ${esc(v.d)}</dd><dt>Despesa</dt><dd>${esc(n.rateio.classe)} · ${n.rateio.ccs.map(c=>esc(c[1])+' '+c[2]+'%').join(' · ')}</dd><dt>Retenção</dt><dd>${S.temRet?brl(totRet(S.ret)):'Não'}</dd><dt>Anexos</dt><dd>${esc(S.anx.nf.nome)} · ${esc(S.anx.bol.nome)} · ${n.fora?(S.anx.xml?esc(S.anx.xml.nome):'sem XML'):'NFS-e '+esc(n.num)+' - XML oficial.xml'}</dd><dt>Pagamento</dt><dd>${brl(liq)} · pagar em ${fmt(terca(dt(n.venc)))}</dd></dl>
+ ${n.fora?'<div class="note warn">Vai marcada como "não conferida no fisco": a nota não está no Ambiente Nacional.</div>':''}
+ <h3 style="font-size:18px">O Hub confere de novo no Alvo</h3>
+ <ul class="checks">${C.map((c,i)=>`<li class="${i<S.checks?'ok':''}"><i>${i<S.checks?'✓':i+1}</i><span>${c}</span></li>`).join('')}</ul>
+ ${S.confirmar?`<div class="note warn">Enviar este lançamento ao Alvo? Depois de enviado, só o fiscal desfaz.</div>`:''}
+ <div class="foot"><button class="btn sec" data-a="back">Voltar</button><span style="display:flex;gap:10px;flex-wrap:wrap">${S.checks<C.length?'<button class="btn pri" data-a="conferir">Conferir</button>':S.confirmar?'<button class="btn sec" data-a="nao">Cancelar</button><button class="btn go" data-a="enviar">Sim, enviar</button>':'<button class="btn go" data-a="pre">Enviar ao Alvo</button>'}</span></div>`}};
+
+function render(){steps();P.innerHTML=R[S.step]();lista()}
+function ir(k){S.step=k;S.trocando=null;S.vendo=null;render();P.scrollIntoView({block:'nearest'})}
+function anexar(k,nome){S.anx[k]={nome,quando:fmt(new Date())};S.trocando=null;S.vendo=null;render()}
+
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.nf){novo();S.nf=b.dataset.nf;const n=nf();S.ret=n.ret?{...n.ret}:{iss:0,irrf:0,inss:0,csrf:0};S.anx={nf:n.anx.nf,bol:n.anx.bol};return render()}
+ if(b.dataset.s&&b.classList.contains('done'))return ir(+b.dataset.s);
+ if(b.dataset.ret){S.temRet=b.dataset.ret==='1';return render()}
+ if(b.dataset.modo){S.fora.modo=b.dataset.modo;return render()}
+ const fa=b.dataset.a;
+ if(fa==='fora'){foraNovo();return render()}
+ if(fa==='sairfora'){S.fora=null;return render()}
+ if(fa==='buscar'){S.fora.buscou=true;return render()}
+ if(fa==='simxml'){S.fora.xml='NFSe 142950 MEDLAB (exemplo).xml';return render()}
+ if(fa==='trocarxml'){S.fora.xml=null;return render()}
+ if(fa==='simpdf'){Object.assign(S.fora,{pdf:'MEDLAB NFSe 142950 (exemplo).pdf',lido:true,c:{cnpj:MEDLAB.cnpj,num:MEDLAB.num,emis:MEDLAB.emis,valor:'1.374,09',desc:MEDLAB.desc}});return render()}
+ if(fa==='trocarpdf'){Object.assign(S.fora,{pdf:null,lido:false});return render()}
+ if(fa==='entrarfora'){entrarFora();return render()}
+ if(fa==='simxml3'){S.anx.xml={nome:'NFSe '+nf().num+' (fornecedor).xml',quando:fmt(new Date())};return render()}
+ if(b.dataset.v){S.vinc=+b.dataset.v;return render()}
+ const a=b.dataset.a,k=b.dataset.k;
+ if(a==='next'){S.done.add(S.step);return ir(S.step+1)}
+ if(a==='back'){if(S.step===1){S.nf=null;return render()}return ir(S.step-1)}
+ if(a==='limpar'){Object.assign(F,{q:'',vinc:'',sit:'',ret:'',emis:''});return render()}
+ if(a==='simular')return anexar(k,(k==='nf'?'nota-':'boleto-')+nf().num+'.pdf');
+ if(a==='gerar'){S.anx.nf={nome:'DANFSe '+nf().num+' (gerado do XML).pdf',quando:fmt(new Date()),gerado:true};S.trocando=null;S.vendo=null;return render()}
+ if(a==='trocar'){S.trocando=k;S.vendo=null;return render()}
+ if(a==='cancelar'){S.trocando=null;return render()}
+ if(a==='ver'){S.vendo=S.vendo===k?null:k;return render()}
+ if(a==='atalho'){[3,4,5,6].forEach(x=>S.done.add(x));return ir(7)}
+ if(a==='compras'){document.getElementById('av').innerHTML='<div class="note ok">Aviso pronto para Compras (no protótipo, nada é enviado).</div>';return}
+ if(a==='conferir'){const tick=()=>{S.checks++;render();if(S.checks<6)setTimeout(tick,matchMedia('(prefers-reduced-motion: reduce)').matches?0:250)};return tick()}
+ if(a==='pre'){S.confirmar=true;return render()}
+ if(a==='nao'){S.confirmar=false;return render()}
+ if(a==='enviar'){S.enviado=true;S.done.add(7);return render()}
+ if(a==='outra'){novo();return render()}
+});
+document.addEventListener('change',e=>{const t=e.target;
+ if(t.type==='file'&&t.files[0]&&t.dataset.fora){S.fora[t.dataset.fora]=t.files[0].name;S.fora.lido=false;return render()}
+ if(t.type==='file'&&t.files[0])return anexar(t.dataset.k,t.files[0].name);
+ if(t.dataset.f&&t.tagName==='SELECT'){F[t.dataset.f]=t.value;lista()}});
+document.addEventListener('input',e=>{const t=e.target;
+ if(t.dataset.f==='q'){F.q=t.value;return lista()}
+ if(t.dataset.c&&S.fora){S.fora.c[t.dataset.c]=t.value;const bt=P.querySelector('[data-a="entrarfora"]');if(bt)bt.disabled=!(S.fora.pdf&&camposOk());return}
+ const k=t.dataset.r;if(!k)return;const v=parseFloat(t.value.replace(/\./g,'').replace(',','.'));S.ret[k]=isNaN(v)?0:v;
+ const n=nf(),tt=totRet(S.ret);const s=P.querySelector('.sum');if(s)s.innerHTML=`<span>Total retido <b>${brl(tt)}</b></span><span>A pagar <b class="big">${brl(n.valor-tt)}</b></span>`});
+render();
+}
+</script>
