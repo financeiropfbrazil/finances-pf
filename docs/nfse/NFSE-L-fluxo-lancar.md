@@ -129,6 +129,7 @@ Rota de hoje: `src/nfse-lancamento-regras.ts` no erp-proxy, perfis Klaus e conso
 | DL-4 | Fornecedor com contrato ainda precisa de pedido? | **Não, o contrato basta.** A nota entra ligada à parcela do contrato, com o tipo E0000238 (NFSE-L5). |
 | DL-5 | Quem pode lançar pela tela? | **Permissão nova, só para quem lança.** Ver continua com `compras.nfse.access`; lançar vira uma permissão própria, dada a pessoas escolhidas. A lista de nomes ainda falta, inclusive quem usa o usuário FISCAL do Alvo. Validar com usuário sem `is_admin`. |
 | DL-6 | Por onde começar? | **Pela tela só de leitura.** Os 7 passos com dados reais; o passo 7 mostra a prévia e não envia nada ao Alvo. O envio vem depois, com o motor (NFSE-L1). |
+| DL-7 (21/12, depois das seis) | Lançar exige o PDF da nota e o boleto no Hub? | **Não.** Vai o PDF anexado no Hub; sem ele, o PDF gerado do XML (no Klaus já é assim desde 26/11; na tela, NFSE-L3). O XML vai sempre (DL-2). Sem boleto, lança com justificativa, que fica na observação do lançamento no Alvo, com a marca de origem e a data. Vencimento sem boleto: o da parcela do contrato ou o informado, com a regra da terça. Vale na fila e na rota do Klaus e na tela nova. Não apaga a DL-3: a parte da justificativa continua; a trava por falta de boleto sai. |
 
 ## 8. Tarefas propostas (nenhuma começa sem OK)
 
@@ -142,3 +143,7 @@ Rota de hoje: `src/nfse-lancamento-regras.ts` no erp-proxy, perfis Klaus e conso
 | NFSE-L5 | Nota de contrato (E0000238 e campos do contrato no item) e retenção (parcela pelo líquido) nas regras | erp-proxy |
 | NFSE-L6 | Nota fora do ADN: entrada por XML ou PDF do fornecedor, marca "não conferida no fisco" e ligação posterior com o ADN | SQL + finances-pf |
 | NFSE-L7 | Conector MCP de lançamento (`fila`, `previa`, `lancar`), login por usuário, registro e interruptor | servidor MCP |
+| NFSE-L8-A | DL-7 no banco: a fila do Klaus lista também nota sem boleto; a lista da tela deixa de ter a situação "falta anexo" | SQL |
+| NFSE-L8-B | DL-7 na rota do Klaus: nota + XML sem boleto, com a justificativa na observação do lançamento | erp-proxy |
+| NFSE-L8-C | DL-7 nas regras do Klaus: sem boleto só com justificativa do Pedro; vencimento sem boleto | agentes-pf |
+| NFSE-L8-D | DL-7 na tela: PDF gerado do XML no lugar do anexo; "NF será lançada sem boleto" com a justificativa; falta de anexo vira aviso | finances-pf |
