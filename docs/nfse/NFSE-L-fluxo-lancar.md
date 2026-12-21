@@ -140,6 +140,7 @@ Rota de hoje: `src/nfse-lancamento-regras.ts` no erp-proxy, perfis Klaus e conso
 | NFSE-L1-A | Motor no gateway (v8): rota da tela com JWT do Hub e lista de quem lança; `/previa` monta o MovEstq (classes do pedido, demais campos do último lançamento do fornecedor) e roda as travas sem gravar; `/lancar` grava só a prévia aprovada. 1ª versão: nota de pedido, sem retenção, com PDF anexado | erp-proxy |
 | NFSE-L1-B | Tela ligada ao motor: prévia no passo 7 e "Enviar ao Alvo" para quem está na lista; resultado do lançamento | finances-pf |
 | NFSE-L1-C | Ajuste: o motor manda a chave de acesso da NFS-e (50 dígitos, do XML) no lançamento da tela | erp-proxy |
+| NFSE-L1-D | Ajuste: com cobrança de cartão de crédito (0000002), o pagamento fica no próprio vencimento, sem a regra da terça | erp-proxy |
 | NFSE-L2 | Tela em 7 passos (`/compras/notas-servico/lancar`), lendo `v_nfse_recebida`, `nfse_anexo`, pedidos e contratos | finances-pf |
 | NFSE-L3 | Gerar o DANFSe em PDF a partir do XML do ADN | erp-proxy ou finances-pf |
 | NFSE-L4 | XML oficial como terceiro anexo, provado no primeiro lançamento (abrir no Alvo) | erp-proxy + Alvo |
