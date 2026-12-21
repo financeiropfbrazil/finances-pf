@@ -1,0 +1,249 @@
+-- =====================================================================
+-- NFSE-L2-A — Lista para lançar (PLANO-NFSE, Fase L; plano aprovado pelo Pedro em 21/12/2026)
+-- RPC nova, SÓ LEITURA: public.nfse_lancar_lista(p_desde date default null) → jsonb
+--   As NFS-e não lançadas no Alvo e normais no fisco (v_nfse_recebida), emitidas a partir de p_desde (nulo = todas),
+--   e, por nota: retenção total do XML (vTotalRet; ISS retido se tpRetISSQN = 2), anexos ativos no Hub (PDF da nota e
+--   boleto), pedido sugerido (mesma regra da NFSE-1.21: saldo = valor da nota ou número citado no texto), pedidos
+--   abertos e pedidos aprovados sem saldo, contrato a pagar ativo do fornecedor (CNPJ → compras_entidades_cache →
+--   contratos) com a parcela livre sugerida (mesmo valor, vencimento mais perto da emissão), vínculo, trava e situação.
+--   Também as horas de leitura de cada espelho ("não lançada" é o que o Hub sabia nessa hora).
+-- Gate: nfse_pode_acessar() (admin ou compras.nfse.access). ACL igual às RPCs de NFS-e: authenticated e service_role;
+-- nada para PUBLIC nem anon (revoke nominal de anon — o default ACL do schema dá EXECUTE a anon em função nova).
+-- Medido em 21/12/2026 (corpo como SELECT puro, todas as 95 notas): 0,79 s.
+-- Rollback: NFSE-L2-A-lista-rollback.sql. Conferência: NFSE-L2-A-lista-verificar.sql.
+-- =====================================================================
+begin;
+set local lock_timeout = '5s';
+
+do $pre$
+begin
+  if (select count(*) from public.compras_pedidos) < 2500 then
+    raise exception 'pré-voo: banco errado? (compras_pedidos < 2500)';
+  end if;
+  if to_regprocedure('public.nfse_lancar_lista(date)') is not null then
+    raise exception 'pré-voo: public.nfse_lancar_lista(date) já existe — nada foi feito';
+  end if;
+  if to_regprocedure('public.nfse_pode_acessar()') is null or to_regprocedure('public._nfse_texto_pedido(text)') is null then
+    raise exception 'pré-voo: falta nfse_pode_acessar() ou _nfse_texto_pedido(text)';
+  end if;
+  if to_regclass('public.v_nfse_recebida') is null or to_regclass('public.nfse_adn_doc') is null
+     or to_regclass('public.nfse_anexo') is null or to_regclass('public.compras_entidades_cache') is null
+     or to_regclass('public.compras_pedidos') is null or to_regclass('public.rastreio_nf_pedido') is null
+     or to_regclass('public.contratos') is null or to_regclass('public.contratos_versao') is null
+     or to_regclass('public.contratos_nf') is null or to_regclass('public.contratos_nf_item') is null then
+    raise exception 'pré-voo: falta tabela ou view usada pela lista';
+  end if;
+end $pre$;
+
+create function public.nfse_lancar_lista(p_desde date default null)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path to 'public'
+as $function$
+-- NFSE-L2-A (PLANO-NFSE.md, Fase L). Só leitura.
+begin
+  if not public.nfse_pode_acessar() then
+    raise exception 'Sem permissão para Notas de Serviço' using errcode = '42501';
+  end if;
+
+  return (
+  with base as materialized (
+    select v.chave_acesso, v.numero, v.prestador_nome, v.prestador_doc, v.data_emissao, v.valor_servico,
+           v.valor_liquido, v.dias_desde_emissao
+      from public.v_nfse_recebida v
+     where v.situacao_alvo = 'nao_lancada' and v.situacao_fisco = 'normal' and v.cancelada_em is null
+       and (p_desde is null or v.data_emissao >= p_desde)
+  ), doc as materialized (
+    -- XML da nota (o último do ADN com a P&F tomadora): retenção e texto que pode citar o pedido.
+    select b.chave_acesso, x.xml
+      from base b
+      left join lateral (select d.xml from public.nfse_adn_doc d
+                          where d.chave_acesso = b.chave_acesso and d.tipo_documento = 'NFSE' and d.papel_pf = 'tomador'
+                          order by d.nsu desc limit 1) x on true
+  ), ret as materialized (
+    select d.chave_acesso,
+           coalesce(nullif(substring(d.xml from '<(?:\w+:)?vTotalRet>([0-9.]+)<'), '')::numeric, 0) as total,
+           substring(d.xml from '<(?:\w+:)?tpRetISSQN>([0-9])<') = '2' as iss_retido,
+           coalesce((select public._nfse_texto_pedido(d.xml)), '') as texto
+      from doc d
+  ), anx as materialized (
+    select a.chave_acesso,
+           count(*) filter (where a.tipo = 'nf') as nf,
+           count(*) filter (where a.tipo = 'boleto') as boleto
+      from public.nfse_anexo a
+     where a.removido_em is null and a.substituido_em is null
+       and a.chave_acesso in (select b.chave_acesso from base b)
+     group by a.chave_acesso
+  ), ent as materialized (
+    select distinct on (e.codigo_entidade) e.codigo_entidade, regexp_replace(e.cnpj, '\D', '', 'g') as cnpj
+      from public.compras_entidades_cache e where e.cnpj is not null
+     order by e.codigo_entidade, e.updated_at desc
+  ), fat as materialized (
+    select l.pedido_numero, sum(coalesce(l.valor_itens, l.valor_cabecalho, 0)) as ja_faturado
+      from public.rastreio_nf_pedido l
+     where l.codigo_empresa_filial = '1.01'
+     group by l.pedido_numero
+  ), ped as materialized (
+    -- Pedidos do fornecedor: os mesmos filtros de nfse_fila_lancamento / nfse_pedidos_sugeridos.
+    select cp.numero, cp.aprovado, cp.status, cp.valor_total, cp.data_pedido,
+           cp.valor_total - coalesce(f.ja_faturado, 0) as saldo,
+           coalesce(nullif(regexp_replace(coalesce(cp.cnpj_entidade, ''), '\D', '', 'g'), ''), e.cnpj) as cnpj
+      from public.compras_pedidos cp
+      left join ent e on e.codigo_entidade = cp.codigo_entidade
+      left join fat f on f.pedido_numero = cp.numero
+     where cp.codigo_empresa_filial = '1.01' and cp.numero not like 'RASCUNHO%'
+       and coalesce(cp.status, '') not in ('Cancelado', 'Encerrado') and cp.status_local::text <> 'excluido_alvo'
+       and coalesce(cp.codigo_ind_economico, '0000001') = '0000001'
+       and cp.valor_total > 0
+  ), pc as materialized (
+    select b.chave_acesso, p.numero, p.aprovado, p.saldo,
+           abs(p.saldo - b.valor_servico) <= 0.01 as valor_igual,
+           length(ltrim(p.numero, '0')) >= 4
+             and r.texto ~ ('(?<![0-9])0*' || ltrim(p.numero, '0') || '(?![0-9])') as citado,
+           p.saldo >= b.valor_servico - 0.01 as cobre,
+           p.data_pedido
+      from base b
+      join ret r on r.chave_acesso = b.chave_acesso
+      join ped p on p.data_pedido between b.data_emissao - 400 and b.data_emissao + 60
+                and (p.cnpj = b.prestador_doc
+                     or (length(b.prestador_doc) = 14 and length(p.cnpj) = 14 and left(p.cnpj, 8) = left(b.prestador_doc, 8)))
+  ), pc_sug as (
+    -- Pedido sugerido: o de MESMO VALOR (saldo = valor da nota) ou o CITADO no texto da nota (regra da NFSE-1.21).
+    select distinct on (pc.chave_acesso) pc.*
+      from pc
+     where pc.saldo > 0.01 and (pc.valor_igual or pc.citado)
+     order by pc.chave_acesso, pc.valor_igual desc, pc.citado desc, (pc.aprovado = 'Total') desc, pc.data_pedido desc
+  ), pc_res as (
+    select pc.chave_acesso,
+           count(*) filter (where pc.saldo > 0.01) as abertos,
+           coalesce(jsonb_agg(pc.numero order by pc.numero) filter (where pc.saldo <= 0.01 and pc.aprovado = 'Total'),
+                    '[]'::jsonb) as sem_saldo
+      from pc group by pc.chave_acesso
+  ), ctr as materialized (
+    -- Contratos a pagar ativos do fornecedor (CNPJ da nota → entidade do Alvo → contrato) e as parcelas.
+    select b.chave_acesso, c.numero_alvo,
+           (pp->>'Sequencia')::int as sequencia,
+           (pp->>'Valor')::numeric as valor,
+           left(pp->>'DataVencimento', 10)::date as vencimento,
+           left(pp->>'Competencia', 10)::date as competencia,
+           not exists (select 1 from public.contratos_nf_item i
+                         join public.contratos_nf n on n.chave_movestq = i.chave_movestq
+                                                   and n.codigo_empresa_filial = i.codigo_empresa_filial
+                        where i.numero_contrato = c.numero_alvo and i.sequencia_parcela = (pp->>'Sequencia')::int
+                          and n.ausente_desde is null) as livre
+      from base b
+      join ent e on e.cnpj = b.prestador_doc
+      join public.contratos c on c.codigo_entidade = e.codigo_entidade and c.contrato_pag_rec = 'PAG'
+                             and c.status = 'Ativo' and c.ausente_desde is null and c.situacao_hub = 'no_alvo'
+      join public.contratos_versao cv on cv.contrato_id = c.id and cv.versao = c.versao
+      cross join lateral jsonb_array_elements(coalesce(cv.payload_alvo->'ParcPagContratoChildList', '[]'::jsonb)) pp
+     where coalesce(pp->>'Tipo', 'Principal') = 'Principal'
+  ), ctr_sug as (
+    -- Parcela sugerida: livre e com o valor da nota; entre elas, a de vencimento mais perto da emissão.
+    select distinct on (t.chave_acesso) t.*, b.valor_servico
+      from ctr t join base b on b.chave_acesso = t.chave_acesso
+     where t.livre and abs(t.valor - b.valor_servico) <= 0.01
+     order by t.chave_acesso, abs(t.vencimento - b.data_emissao), t.sequencia
+  ), ctr_res as (
+    select t.chave_acesso, count(distinct t.numero_alvo) as contratos,
+           count(*) filter (where t.livre) as parcelas_livres,
+           count(*) filter (where t.livre and abs(t.valor - b.valor_servico) <= 0.01) as livres_mesmo_valor
+      from ctr t join base b on b.chave_acesso = t.chave_acesso
+     group by t.chave_acesso
+  ), nota as (
+    select b.*, r.total as ret_total, r.iss_retido,
+           coalesce(a.nf, 0) as anx_nf, coalesce(a.boleto, 0) as anx_boleto,
+           ps.numero as ped_num, ps.aprovado as ped_aprovado, ps.saldo as ped_saldo, ps.valor_igual as ped_valor_igual,
+           ps.citado as ped_citado, ps.cobre as ped_cobre,
+           coalesce(pr.abertos, 0) as ped_abertos, coalesce(pr.sem_saldo, '[]'::jsonb) as ped_sem_saldo,
+           cs.numero_alvo as ctr_num, cs.sequencia as ctr_seq, cs.valor as ctr_valor, cs.vencimento as ctr_venc,
+           cs.competencia as ctr_comp,
+           coalesce(cr.contratos, 0) as ctr_qtd, coalesce(cr.parcelas_livres, 0) as ctr_livres,
+           coalesce(cr.livres_mesmo_valor, 0) as ctr_livres_mesmo_valor,
+           -- parcelas livres do mesmo contrato que vencem antes da sugerida: a tela avisa para conferir qual a nota paga
+           (select count(*) from ctr t
+             where t.chave_acesso = b.chave_acesso and t.numero_alvo = cs.numero_alvo and t.livre
+               and t.vencimento < cs.vencimento) as ctr_livres_anteriores
+      from base b
+      left join ret r on r.chave_acesso = b.chave_acesso
+      left join anx a on a.chave_acesso = b.chave_acesso
+      left join pc_sug ps on ps.chave_acesso = b.chave_acesso
+      left join pc_res pr on pr.chave_acesso = b.chave_acesso
+      left join ctr_sug cs on cs.chave_acesso = b.chave_acesso
+      left join ctr_res cr on cr.chave_acesso = b.chave_acesso
+  ), cls as (
+    select n.*,
+           case when n.ped_num is not null then 'pedido'
+                when n.ctr_num is not null then 'contrato'
+                when n.ctr_livres > 0 or n.ped_abertos > 0 then 'a_definir'
+                else 'nenhum' end as vinculo,
+           case when n.ped_num is not null and coalesce(n.ped_aprovado, '') <> 'Total' then 'pedido_nao_aprovado'
+                when n.ped_num is not null and not n.ped_cobre then 'saldo_insuficiente'
+                when n.ped_num is null and n.ctr_num is null and n.ctr_livres = 0 and n.ped_abertos = 0
+                     and jsonb_array_length(n.ped_sem_saldo) > 0 then 'pedido_sem_saldo'
+                when n.ped_num is null and n.ctr_num is null and n.ctr_livres = 0 and n.ped_abertos = 0
+                     then 'sem_pedido_nem_contrato'
+           end as trava
+      from nota n
+  )
+  select jsonb_build_object(
+    'gerado_em', now(),
+    'desde', p_desde,
+    -- "Não lançada" é o que o Hub sabia na última leitura de cada espelho: a tela mostra estas horas.
+    'adn_lido_em', (select max(d.lido_em) from public.nfse_adn_doc d),
+    'lancamentos_lidos_em', (select max(rn.carregado_em) from public.rastreio_nf rn where rn.codigo_empresa_filial = '1.01'),
+    'titulos_lidos_em', (select max(f.sincronizado_em) from public.fin_parcelas_pagar f),
+    'contratos_lidos_em', (select max(c.ultima_leitura_detalhe_em) from public.contratos c),
+    'notas', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'chave_acesso', c.chave_acesso, 'numero', c.numero, 'prestador_nome', c.prestador_nome,
+        'prestador_doc', c.prestador_doc, 'data_emissao', c.data_emissao, 'valor_servico', c.valor_servico,
+        'valor_liquido', c.valor_liquido, 'dias_desde_emissao', c.dias_desde_emissao,
+        'retencao', jsonb_build_object('total', c.ret_total, 'iss_retido', coalesce(c.iss_retido, false)),
+        'anexos', jsonb_build_object('nf', c.anx_nf, 'boleto', c.anx_boleto),
+        'pedido', jsonb_build_object(
+           'sugerido', case when c.ped_num is null then null else jsonb_build_object(
+              'numero', c.ped_num, 'aprovado', c.ped_aprovado, 'saldo', round(c.ped_saldo, 2),
+              'valor_igual', c.ped_valor_igual, 'citado_na_nota', c.ped_citado, 'cobre_valor', c.ped_cobre) end,
+           'abertos', c.ped_abertos, 'sem_saldo', c.ped_sem_saldo),
+        'contrato', jsonb_build_object(
+           'sugerido', case when c.ctr_num is null then null else jsonb_build_object(
+              'numero', c.ctr_num, 'parcela', c.ctr_seq, 'valor', c.ctr_valor, 'vencimento', c.ctr_venc,
+              'competencia', c.ctr_comp) end,
+           'contratos', c.ctr_qtd, 'parcelas_livres', c.ctr_livres, 'livres_mesmo_valor', c.ctr_livres_mesmo_valor,
+           'livres_anteriores', coalesce(c.ctr_livres_anteriores, 0)),
+        'vinculo', c.vinculo,
+        'trava', c.trava,
+        'situacao', case when c.trava is not null then 'trava'
+                         when c.vinculo = 'a_definir' then 'a_definir'
+                         when c.anx_nf = 0 or c.anx_boleto = 0 then 'falta_anexo'
+                         else 'pronta' end)
+        order by c.data_emissao, c.prestador_nome, c.numero)
+      from cls c), '[]'::jsonb))
+  );
+end;
+$function$;
+
+comment on function public.nfse_lancar_lista(date) is
+  'NFSE-L2-A: lista para lançar NFS-e (Fase L) — não lançadas e normais no fisco desde p_desde, com retenção, anexos, pedido/contrato sugerido, trava e situação. Só leitura. Gate nfse_pode_acessar().';
+
+revoke all on function public.nfse_lancar_lista(date) from public;
+revoke execute on function public.nfse_lancar_lista(date) from anon;
+grant execute on function public.nfse_lancar_lista(date) to authenticated, service_role;
+
+do $pos$
+begin
+  if has_function_privilege('anon', 'public.nfse_lancar_lista(date)', 'execute') then
+    raise exception 'conferência: anon com EXECUTE';
+  end if;
+  if not has_function_privilege('authenticated', 'public.nfse_lancar_lista(date)', 'execute') then
+    raise exception 'conferência: authenticated sem EXECUTE';
+  end if;
+  if not (select p.prosecdef from pg_proc p where p.oid = 'public.nfse_lancar_lista(date)'::regprocedure) then
+    raise exception 'conferência: sem SECURITY DEFINER';
+  end if;
+end $pos$;
+
+commit;
