@@ -1,7 +1,7 @@
 # NFSE-L — Lançar NFS-e pelo Hub em 7 passos (proposta)
 
-**Status:** proposta registrada em 21/12/2026, a pedido do Pedro ("Registrar no plano"). **Nada foi construído.**
-Nenhuma tarefa começa sem o OK do Pedro. Índice e status: PLANO-NFSE.md §3, "Fase L".
+**Status:** proposta registrada em 21/12/2026, a pedido do Pedro ("Registrar no plano"). Decisões DL-1 a DL-6 tomadas
+no mesmo dia (§7). **Nada foi construído.** Nenhuma tarefa começa sem o OK do Pedro. Índice e status: PLANO-NFSE.md §3, "Fase L".
 
 **Protótipo clicável:** [prototipo/lancar-nfse.html](prototipo/lancar-nfse.html). Abre no navegador, não usa o banco
 e não envia nada. As notas da lista são as pendentes reais do Hub em 18/12/2026. São simulados: os anexos marcados
@@ -101,7 +101,7 @@ Rota de hoje: `src/nfse-lancamento-regras.ts` no erp-proxy, perfis Klaus e conso
 |---|---|---|
 | Nota de contrato | `TIPOS_LANC_PERMITIDOS = {"E0000091"}`; o perfil Klaus exige pedido | Tipo **E0000238** e, no item, `NumeroContrato`, `NumeroVersaoContrato`, `SequenciaItemContrato`, `SequenciaParcPagContrato` (modelo: MovEstq 22426) |
 | Retenção | Soma das parcelas = `ValorDocumento` | O Alvo lança a parcela pelo líquido (ex.: Arcontemp 36285, 4.160,65 → 3.967,18) |
-| Nota sem boleto | O perfil Klaus exige 2 PDFs | SKA 11235/11258 e Waters 44234 têm pedido e não têm boleto: caminho "com pedido, sem boleto"? |
+| Nota sem boleto | O perfil Klaus exige 2 PDFs | SKA 11235/11258 e Waters 44234 têm pedido e não têm boleto. Decisão DL-3: trava, com a saída "NF será lançada sem boleto" mediante justificativa. O motor precisa aceitar 1 PDF quando houver justificativa registrada. |
 | Pedido mensal recorrente | `nfse_fila_lancamento` só sugere pedido com saldo = valor ou citado na nota | Localiza e Medlab caem em `pedido_a_definir` |
 | Nota fora do ADN | A fila só lê `v_nfse_recebida` | Entrada do §4 e marca "não conferida no fisco" |
 
@@ -119,16 +119,16 @@ Rota de hoje: `src/nfse-lancamento-regras.ts` no erp-proxy, perfis Klaus e conso
   - escrita direta no Supabase pelo MCP;
   - o token do Alvo ou a chave do gateway nas mãos das IAs.
 
-## 7. Decisões pendentes (Pedro)
+## 7. Decisões do Pedro (21/12/2026)
 
-| # | Decisão |
-|---|---|
-| DL-1 | O Hub gera o PDF (DANFSe) a partir do XML do ADN? |
-| DL-2 | O XML oficial vai como terceiro anexo? Recomendado. Confirmar com a Alfacont e o FISCAL. |
-| DL-3 | Nota com pedido e sem boleto (SKA, Waters): pedir o boleto ou abrir um caminho próprio? |
-| DL-4 | Fornecedor com contrato ainda precisa de pedido? Era o assunto da reunião de 10/12; o resultado não foi registrado. |
-| DL-5 | Quem pode lançar pela tela: permissão nova ou papel existente? Validar com usuário sem `is_admin`. |
-| DL-6 | Ordem de construção: tela primeiro ou motor e prévia primeiro? |
+| # | Pergunta | Decisão |
+|---|---|---|
+| DL-1 | O Hub gera o PDF (DANFSe) a partir do XML do ADN? | **Sim.** Só para nota do ADN; a pessoa ainda pode anexar o PDF do fornecedor no lugar. |
+| DL-2 | O XML oficial vai como terceiro anexo? | **Sim, sempre junto.** Falta provar no primeiro lançamento, abrindo o arquivo no Alvo (NFSE-L4). |
+| DL-3 | Nota com pedido e sem boleto (SKA, Waters)? | **Trava até chegar o boleto.** Como alternativa, um botão "NF será lançada sem boleto" abre um modal que pede a justificativa. A justificativa fica registrada com quem e quando. |
+| DL-4 | Fornecedor com contrato ainda precisa de pedido? | **Não, o contrato basta.** A nota entra ligada à parcela do contrato, com o tipo E0000238 (NFSE-L5). |
+| DL-5 | Quem pode lançar pela tela? | **Permissão nova, só para quem lança.** Ver continua com `compras.nfse.access`; lançar vira uma permissão própria, dada a pessoas escolhidas. A lista de nomes ainda falta, inclusive quem usa o usuário FISCAL do Alvo. Validar com usuário sem `is_admin`. |
+| DL-6 | Por onde começar? | **Pela tela só de leitura.** Os 7 passos com dados reais; o passo 7 mostra a prévia e não envia nada ao Alvo. O envio vem depois, com o motor (NFSE-L1). |
 
 ## 8. Tarefas propostas (nenhuma começa sem OK)
 
