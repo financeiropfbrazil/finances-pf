@@ -33,7 +33,7 @@ const nota = (o: Partial<NotaParaLancar>): NotaParaLancar => ({
   contrato: { sugerido: null, contratos: 0, parcelas_livres: 0, livres_mesmo_valor: 0, livres_anteriores: 0 },
   vinculo: "nenhum",
   trava: null,
-  situacao: "falta_anexo",
+  situacao: "pronta",
   ...o,
 });
 
@@ -308,12 +308,21 @@ const clicar = async (t: string) => {
   act(() => botao(t).click());
   await esperar();
 };
-const digitar = (input: HTMLInputElement, v: string) => {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+const digitar = (input: HTMLInputElement | HTMLTextAreaElement, v: string) => {
+  const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, "value")!.set!;
   act(() => {
     setter.call(input, v);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
+};
+/** A caixa (Radix Dialog) abre num portal no document.body, fora do container. */
+const botaoNaCaixa = (t: string) => {
+  const caixa = document.body.querySelector('[role="dialog"]');
+  if (!caixa) throw new Error("caixa não aberta");
+  const b = [...caixa.querySelectorAll("button")].find((x) => (x.textContent ?? "").trim().includes(t));
+  if (!b) throw new Error(`botão "${t}" não encontrado na caixa`);
+  return b as HTMLButtonElement;
 };
 
 describe("Lançar NFS-e — lista (passo 1)", () => {
@@ -325,7 +334,10 @@ describe("Lançar NFS-e — lista (passo 1)", () => {
     expect(texto()).toContain("Contrato CT 24 · parcela 4");
     expect(texto()).toContain("Pedido 4451");
     expect(texto()).toContain("Retenção R$ 4.252,31");
-    expect(texto()).toContain("Falta boleto");
+    // DL-7: faltar o boleto ou o PDF não trava mais — vira selo, não "falta"
+    expect(texto()).toContain("Sem boleto");
+    expect(texto()).toContain("PDF: gerado do XML");
+    expect(texto()).not.toContain("Falta boleto");
     expect(texto()).toContain("Nenhum pedido ou contrato aberto deste fornecedor");
     expect(texto()).toContain("parcelas dos contratos lidas em");
     expect(botao("A nota não está na lista").disabled).toBe(true);
@@ -371,9 +383,28 @@ describe("Lançar NFS-e — contrato com retenção (SPSP 1918, CT 24)", () => {
     expect(texto()).not.toContain("Diferente do XML");
     await clicar("Continuar");
 
-    // 3 — anexos: XML vai junto; "sem boleto" desligado até a L1
+    // 3 — anexos: XML vai junto; sem PDF vai o gerado do XML; sem boleto, a justificativa (DL-7)
     expect(texto()).toContain("NFS-e 1918 - XML oficial.xml");
-    expect(botao("NF será lançada sem boleto").disabled).toBe(true);
+    expect(texto()).toContain("Gerado do XML");
+    expect(texto()).toContain("Sem o boleto, a nota só vai com a justificativa");
+    expect(botao("NF será lançada sem boleto").disabled).toBe(false);
+    await clicar("Continuar"); // segue sem justificar: o passo 7 cobra
+
+    await clicar("Voltar"); // 4 → 3: volta para justificar
+    await clicar("NF será lançada sem boleto");
+    const caixa = document.body.querySelector('[role="dialog"]')!;
+    const campo = caixa.querySelector("textarea") as HTMLTextAreaElement;
+    digitar(campo, "curta");
+    await esperar();
+    expect(botaoNaCaixa("Salvar justificativa").disabled).toBe(true); // < 15 caracteres
+    digitar(campo, "  Fornecedor não emite boleto;\n pagamento por PIX  ");
+    await esperar();
+    expect(botaoNaCaixa("Salvar justificativa").disabled).toBe(false);
+    act(() => botaoNaCaixa("Salvar justificativa").click());
+    await esperar();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(texto()).toContain("Justificativa: Fornecedor não emite boleto; pagamento por PIX");
+    expect(texto()).toContain("Sem boleto, justificado");
     await clicar("Continuar");
 
     // 4 — parcela 4 sugerida e marcada; parcelas com nota listadas
@@ -396,11 +427,14 @@ describe("Lançar NFS-e — contrato com retenção (SPSP 1918, CT 24)", () => {
     expect(texto()).toContain("R$ 15.388,84");
     await clicar("Confirmar");
 
-    // 7 — resumo e conferências; boleto falta; envio desligado
+    // 7 — resumo e conferências; sem PDF e sem boleto viram aviso; envio desligado
     expect(texto()).toContain("Contrato CT 24, parcela 4 de 5: parcela ainda livre");
     expect(texto()).toContain("Retenção igual à do XML (R$ 4.252,31)");
-    expect(texto()).toContain("Há conferências que não batem");
-    expect(container!.querySelectorAll('[aria-label="Não confere"]').length).toBe(2); // PDF da nota e boleto
+    expect(texto()).toContain("Sem PDF anexado: vai o PDF gerado do XML oficial");
+    expect(texto()).toContain("Sem boleto no Hub: a nota vai sem ele");
+    expect(texto()).toContain('Justificativa de ir sem boleto: "Fornecedor não emite boleto; pagamento por PIX"');
+    expect(container!.querySelectorAll('[aria-label="Não confere"]').length).toBe(0);
+    expect(texto()).toContain("Tudo confere nos espelhos do Hub (os avisos em amarelo não impedem o lançamento)");
     expect(botao("Enviar ao Alvo").disabled).toBe(true);
   });
 });
@@ -426,6 +460,15 @@ describe("Lançar NFS-e — pedido (Waters 44234, PC 4451)", () => {
     // pedido: sem vencimento padrão — a pessoa informa o do boleto
     expect((container!.querySelector('input[type="date"]') as HTMLInputElement).value).toBe("");
     expect(texto()).toContain("Informe o vencimento do boleto.");
+    digitar(container!.querySelector('input[type="date"]') as HTMLInputElement, "2027-01-05");
+    await esperar();
+    await clicar("Confirmar");
+    // 7 — sem boleto e sem justificativa: só a justificativa fica em vermelho (DL-7)
+    expect(texto()).toContain("Sem boleto no Hub: a nota vai sem ele");
+    expect(texto()).toContain("Justificativa de ir sem boleto: falta");
+    expect(texto()).toContain("sem boleto, falta a justificativa");
+    expect(container!.querySelectorAll('[aria-label="Não confere"]').length).toBe(1);
+    expect(texto()).toContain("Há conferências que não batem");
   });
 });
 

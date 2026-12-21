@@ -12,7 +12,8 @@ import { supabase } from "@/integrations/supabase/client";
 // ════════════════════════════════════════════════════════════
 export type VinculoLancar = "pedido" | "contrato" | "a_definir" | "nenhum";
 export type TravaLancar = "pedido_nao_aprovado" | "saldo_insuficiente" | "pedido_sem_saldo" | "sem_pedido_nem_contrato";
-export type SituacaoLancar = "trava" | "a_definir" | "falta_anexo" | "pronta";
+/** NFSE-L8-A (DL-7, 21/12/2026): saiu "falta_anexo" — faltar o PDF ou o boleto no Hub não é mais situação. */
+export type SituacaoLancar = "trava" | "a_definir" | "pronta";
 
 export interface NotaParaLancar {
   chave_acesso: string;

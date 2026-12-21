@@ -5,8 +5,12 @@
  *   6 Pagamento e datas · 7 Conferir e enviar
  *
  * Esta versão só confere: lê os espelhos do Hub pelas RPCs `nfse_lancar_lista` (L2-A) e `nfse_lancar_contexto` (L2-B) e
- * não grava nada no Alvo. Anexar e remover PDF gravam só no Hub, como na tela de Notas de Serviço. "Enviar ao Alvo" e
- * "NF será lançada sem boleto" ficam desligados até o motor (NFSE-L1).
+ * não grava nada no Alvo. Anexar e remover PDF gravam só no Hub, como na tela de Notas de Serviço. "Enviar ao Alvo" fica
+ * desligado até o motor (NFSE-L1).
+ *
+ * NFSE-L8-D (DL-7, Pedro em 21/12/2026): o PDF da nota e o boleto no Hub deixaram de ser obrigatórios. Sem PDF anexado,
+ * vai o PDF gerado do XML (gerar no Hub é a NFSE-L3); sem boleto, a nota vai com a justificativa de "NF será lançada
+ * sem boleto" (15 a 150 caracteres, os mesmos da rota do gateway v7), que nesta versão fica só na tela.
  *
  * Cada conferência diz de qual espelho veio e a hora da leitura (PLANO-NFSE D6): "não lançada" é o que o Hub sabia na
  * última leitura do Alvo, não o Alvo agora.
@@ -27,7 +31,9 @@ import {
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
@@ -168,8 +174,9 @@ function chipsDaNota(n: NotaParaLancar): { texto: string; tom: Tom }[] {
     });
   else c.push({ texto: "Sem pedido nem contrato", tom: "trava" });
   if ((n.retencao.total ?? 0) > 0) c.push({ texto: `Retenção ${formatCurrency(n.retencao.total)}`, tom: "atencao" });
-  c.push(n.anexos.nf > 0 ? { texto: "PDF da nota no Hub", tom: "ok" } : { texto: "Falta PDF da nota", tom: "atencao" });
-  c.push(n.anexos.boleto > 0 ? { texto: "Boleto no Hub", tom: "ok" } : { texto: "Falta boleto", tom: "atencao" });
+  // DL-7: faltar o PDF ou o boleto não trava — sem PDF vai o gerado do XML; sem boleto, com justificativa.
+  c.push(n.anexos.nf > 0 ? { texto: "PDF da nota no Hub", tom: "ok" } : { texto: "PDF: gerado do XML", tom: "neutro" });
+  c.push(n.anexos.boleto > 0 ? { texto: "Boleto no Hub", tom: "ok" } : { texto: "Sem boleto", tom: "atencao" });
   if (n.trava && n.vinculo !== "nenhum") c.push({ texto: "Trava", tom: "trava" });
   return c;
 }
@@ -295,6 +302,101 @@ function Opcao({
 }
 
 // ════════════════════════════════════════════════════════════
+// SEM BOLETO (DL-7)
+// ════════════════════════════════════════════════════════════
+/** Os mesmos limites da rota do gateway (erp-proxy v7): a justificativa cabe na observação do lançamento no Alvo. */
+const MIN_JUSTIFICATIVA = 15;
+const MAX_JUSTIFICATIVA = 150;
+/** Troca caracteres de controle por espaço e junta os espaços, como a rota faz antes de validar. */
+const limparJustificativa = (s: string) =>
+  Array.from(s, (c) => {
+    const n = c.charCodeAt(0);
+    return n < 32 || n === 127 ? " " : c;
+  })
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+
+function SemBoleto({ justificativa, onSalvar }: { justificativa: string | null; onSalvar: (j: string | null) => void }) {
+  const [aberto, setAberto] = useState(false);
+  const [texto, setTexto] = useState("");
+  const limpo = limparJustificativa(texto);
+  const valido = limpo.length >= MIN_JUSTIFICATIVA && limpo.length <= MAX_JUSTIFICATIVA;
+  const abrir = () => {
+    setTexto(justificativa ?? "");
+    setAberto(true);
+  };
+  return (
+    <div className="flex flex-col gap-1.5">
+      {justificativa ? (
+        <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          <span className="block font-medium">NF será lançada sem boleto</span>
+          <span className="block break-words">Justificativa: {justificativa}</span>
+          <span className="mt-1 flex gap-1">
+            <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={abrir}>
+              Alterar
+            </Button>
+            <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => onSalvar(null)}>
+              Tirar
+            </Button>
+          </span>
+        </div>
+      ) : (
+        <>
+          <Aviso tom="atencao">Sem o boleto, a nota só vai com a justificativa de por que segue sem ele.</Aviso>
+          <div>
+            <Button variant="outline" size="sm" onClick={abrir}>
+              NF será lançada sem boleto
+            </Button>
+          </div>
+        </>
+      )}
+      <Lido>
+        A justificativa vai na observação do lançamento no Alvo, com quem lançou e quando. Nesta versão ela fica só nesta
+        tela: o envio ao Alvo chega com o motor de lançamento (NFSE-L1).
+      </Lido>
+      <Dialog open={aberto} onOpenChange={setAberto}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>NF será lançada sem boleto</DialogTitle>
+            <DialogDescription>
+              Por que esta nota vai sem o boleto? O texto vai na observação do lançamento no Alvo ({MIN_JUSTIFICATIVA} a{" "}
+              {MAX_JUSTIFICATIVA} caracteres).
+            </DialogDescription>
+          </DialogHeader>
+          <Textarea
+            value={texto}
+            onChange={(e) => setTexto(e.target.value)}
+            rows={3}
+            aria-label="Justificativa de lançar sem boleto"
+            placeholder="Ex.: fornecedor não emite boleto; pagamento por PIX combinado com o financeiro"
+          />
+          <p className={cn("text-[11px]", valido ? "text-muted-foreground" : "text-amber-700 dark:text-amber-300")}>
+            {limpo.length} de {MAX_JUSTIFICATIVA} caracteres
+            {limpo.length < MIN_JUSTIFICATIVA ? ` · mínimo ${MIN_JUSTIFICATIVA}` : ""}
+            {limpo.length > MAX_JUSTIFICATIVA ? " · passou do limite" : ""}
+          </p>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setAberto(false)}>
+              Cancelar
+            </Button>
+            <Button
+              disabled={!valido}
+              onClick={() => {
+                onSalvar(limpo);
+                setAberto(false);
+              }}
+            >
+              Salvar justificativa
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════
 // ESCOLHAS DO LANÇAMENTO
 // ════════════════════════════════════════════════════════════
 type Escolha = { tipo: "pedido"; numero: string } | { tipo: "contrato"; numero: string; parcela: number };
@@ -350,6 +452,8 @@ const ComprasNotasServicoLancar = () => {
   const [escolha, setEscolha] = useState<Escolha | null>(null);
   /** null = o padrão (vencimento da parcela do contrato, quando há). */
   const [vencDigitado, setVencDigitado] = useState<string | null>(null);
+  /** DL-7: por que a nota vai sem boleto (só vale quando não há boleto anexado). */
+  const [justificativa, setJustificativa] = useState<string | null>(null);
 
   const contexto = useQuery({
     queryKey: ["nfse-lancar-contexto", chave],
@@ -370,6 +474,7 @@ const ComprasNotasServicoLancar = () => {
     setRetDigitada(null);
     setEscolha(null);
     setVencDigitado(null);
+    setJustificativa(null);
     window.scrollTo({ top: 0 });
   };
   const voltarALista = () => {
@@ -480,6 +585,8 @@ const ComprasNotasServicoLancar = () => {
           setEscolha={setEscolha}
           vencDigitado={vencDigitado}
           setVencDigitado={setVencDigitado}
+          justificativa={justificativa}
+          setJustificativa={setJustificativa}
           anexosMudaram={anexosMudaram}
           reconferir={reconferir}
           reconferindo={contexto.isFetching || detalhe.isFetching}
@@ -497,6 +604,7 @@ export default ComprasNotasServicoLancar;
 type FiltroVinculo = "todos" | NotaParaLancar["vinculo"];
 type FiltroSituacao = "todas" | NotaParaLancar["situacao"];
 type FiltroRetencao = "todas" | "com" | "sem";
+type FiltroAnexos = "todos" | "sem_boleto" | "sem_pdf" | "completos";
 type FiltroEmissao = "qualquer" | "7" | "mes";
 type Ordem = "antigas" | "recentes" | "valor";
 
@@ -521,6 +629,7 @@ function PassoLista({
   const [vinculo, setVinculo] = useState<FiltroVinculo>("todos");
   const [situacao, setSituacao] = useState<FiltroSituacao>("todas");
   const [retencao, setRetencao] = useState<FiltroRetencao>("todas");
+  const [anexos, setAnexos] = useState<FiltroAnexos>("todos");
   const [emissao, setEmissao] = useState<FiltroEmissao>("qualquer");
   const [ordem, setOrdem] = useState<Ordem>("antigas");
 
@@ -533,6 +642,9 @@ function PassoLista({
         return false;
       if (vinculo !== "todos" && n.vinculo !== vinculo) return false;
       if (situacao !== "todas" && n.situacao !== situacao) return false;
+      if (anexos === "sem_boleto" && n.anexos.boleto > 0) return false;
+      if (anexos === "sem_pdf" && n.anexos.nf > 0) return false;
+      if (anexos === "completos" && !(n.anexos.nf > 0 && n.anexos.boleto > 0)) return false;
       if (retencao === "com" && !((n.retencao.total ?? 0) > 0)) return false;
       if (retencao === "sem" && (n.retencao.total ?? 0) > 0) return false;
       if (emissao === "7" && (n.data_emissao ?? "") < somarDias(hoje, -7)) return false;
@@ -547,13 +659,15 @@ function PassoLista({
           ? (a, b) => porData(b, a)
           : porData,
     );
-  }, [lista, busca, vinculo, situacao, retencao, emissao, ordem]);
+  }, [lista, busca, vinculo, situacao, anexos, retencao, emissao, ordem]);
 
-  const comFiltro = busca.trim() !== "" || vinculo !== "todos" || situacao !== "todas" || retencao !== "todas" || emissao !== "qualquer";
+  const comFiltro =
+    busca.trim() !== "" || vinculo !== "todos" || situacao !== "todas" || anexos !== "todos" || retencao !== "todas" || emissao !== "qualquer";
   const limpar = () => {
     setBusca("");
     setVinculo("todos");
     setSituacao("todas");
+    setAnexos("todos");
     setRetencao("todas");
     setEmissao("qualquer");
   };
@@ -617,9 +731,19 @@ function PassoLista({
           opcoes={[
             ["todas", "Todas"],
             ["pronta", "Pronta para seguir"],
-            ["falta_anexo", "Falta anexo"],
             ["a_definir", "Vínculo a definir"],
             ["trava", "Com trava"],
+          ]}
+        />
+        <Filtro
+          rotulo="Anexos no Hub"
+          valor={anexos}
+          onChange={(v) => setAnexos(v as FiltroAnexos)}
+          opcoes={[
+            ["todos", "Todos"],
+            ["sem_boleto", "Sem boleto"],
+            ["sem_pdf", "Sem PDF da nota"],
+            ["completos", "PDF e boleto"],
           ]}
         />
         <Filtro
@@ -768,6 +892,8 @@ function Fluxo({
   setEscolha,
   vencDigitado,
   setVencDigitado,
+  justificativa,
+  setJustificativa,
   anexosMudaram,
   reconferir,
   reconferindo,
@@ -787,6 +913,8 @@ function Fluxo({
   setEscolha: (e: Escolha) => void;
   vencDigitado: string | null;
   setVencDigitado: (v: string) => void;
+  justificativa: string | null;
+  setJustificativa: (j: string | null) => void;
   anexosMudaram: () => void;
   reconferir: () => void;
   reconferindo: boolean;
@@ -811,6 +939,7 @@ function Fluxo({
   // Anexos (passo 3): os ativos no Hub, pela RPC do detalhe — os mesmos da tela de Notas de Serviço.
   const anexosNf = detalhe.anexos.filter((a) => a.tipo === "nf");
   const anexosBoleto = detalhe.anexos.filter((a) => a.tipo === "boleto");
+  const semBoleto = anexosBoleto.length === 0;
 
   // Vínculo (passo 4): a sugestão do Hub até a pessoa escolher outra opção.
   const travaLista = notaLista?.trava ? textoTrava(notaLista) : null;
@@ -868,7 +997,7 @@ function Fluxo({
           </div>
           <Linha
             label="Anexos no Hub"
-            valor={`PDF da nota ${anexosNf.length ? "✓" : "— falta"} · boleto ${anexosBoleto.length ? "✓" : "— falta"} · XML ${r.tem_xml ? "✓" : "— falta"}`}
+            valor={`PDF da nota ${anexosNf.length ? "✓" : r.tem_xml ? "— vai o gerado do XML" : "— falta"} · boleto ${anexosBoleto.length ? "✓" : "— sem boleto (com justificativa, no passo 3)"} · XML ${r.tem_xml ? "✓" : "— falta"}`}
           />
         </div>
         {fiscoOk ? (
@@ -956,32 +1085,46 @@ function Fluxo({
     return (
       <Painel
         titulo="Nota e boleto"
-        subtitulo="Três arquivos vão para o Alvo com o lançamento: o PDF da nota (o principal), o boleto e o XML oficial."
+        subtitulo="Vão para o Alvo com o lançamento: o PDF da nota (o principal: o anexado ou, sem ele, o gerado do XML), o boleto (ou a justificativa de ir sem ele) e o XML oficial."
       >
-        <SecaoAnexo titulo="PDF da nota" noHub={anexosNf.length > 0}>
+        <SecaoAnexo
+          titulo="PDF da nota"
+          selo={
+            anexosNf.length > 0
+              ? { texto: "No Hub", tom: "ok" }
+              : r.tem_xml
+                ? { texto: "Gerado do XML", tom: "neutro" }
+                : { texto: "Falta", tom: "trava" }
+          }
+        >
           <AreaAnexos chave={nota.chave_acesso} tipo="nf" anexos={anexosNf} onMudou={anexosMudaram} />
-          {r.tem_xml && (
-            <Lido>Gerar o PDF a partir do XML (padrão DANFSe) chega na NFSE-L3. Por ora, anexe o PDF que o fornecedor mandou.</Lido>
+          {anexosNf.length === 0 && r.tem_xml && (
+            <Lido>
+              Sem PDF anexado, vai o PDF gerado do XML oficial (padrão DANFSe), como o Klaus já faz. Gerar o PDF aqui no Hub
+              chega na NFSE-L3. Se o fornecedor mandou o PDF, anexe: vai o anexado.
+            </Lido>
+          )}
+          {anexosNf.length === 0 && !r.tem_xml && (
+            <Aviso tom="atencao">Sem PDF anexado e sem o XML no Hub: anexe o PDF que o fornecedor mandou.</Aviso>
           )}
         </SecaoAnexo>
 
-        <SecaoAnexo titulo="Boleto" noHub={anexosBoleto.length > 0}>
+        <SecaoAnexo
+          titulo="Boleto"
+          selo={
+            anexosBoleto.length > 0
+              ? { texto: "No Hub", tom: "ok" }
+              : justificativa
+                ? { texto: "Sem boleto, justificado", tom: "atencao" }
+                : { texto: "Sem boleto", tom: "atencao" }
+          }
+        >
           <AreaAnexos chave={nota.chave_acesso} tipo="boleto" anexos={anexosBoleto} onMudou={anexosMudaram} />
           {anexosBoleto.length > 0 && <LeituraBoleto anexos={anexosBoleto} />}
-          {anexosBoleto.length === 0 && (
-            <div className="flex flex-col gap-1.5">
-              <Aviso tom="atencao">Sem o boleto, o lançamento fica travado até ele chegar.</Aviso>
-              <div>
-                <Button variant="outline" size="sm" disabled title="Chega com o motor de lançamento (NFSE-L1)">
-                  NF será lançada sem boleto
-                </Button>
-              </div>
-              <Lido>Lançar sem boleto, com justificativa, chega com o motor de lançamento (NFSE-L1).</Lido>
-            </div>
-          )}
+          {anexosBoleto.length === 0 && <SemBoleto justificativa={justificativa} onSalvar={setJustificativa} />}
         </SecaoAnexo>
 
-        <SecaoAnexo titulo="XML oficial da nota" noHub={r.tem_xml}>
+        <SecaoAnexo titulo="XML oficial da nota" selo={r.tem_xml ? { texto: "No Hub", tom: "ok" } : { texto: "Falta", tom: "atencao" }}>
           {r.tem_xml ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 p-2">
               <span className="flex min-w-0 items-start gap-2">
@@ -1230,14 +1373,29 @@ function Fluxo({
       ok: temRet !== null && aPagar > 0,
       fonte: "passo 2",
     },
-    { texto: "PDF da nota anexado no Hub", ok: anexosNf.length > 0, fonte: "anexos do Hub, agora" },
-    { texto: "Boleto anexado no Hub", ok: anexosBoleto.length > 0, fonte: "anexos do Hub, agora" },
+    // DL-7: faltar o PDF ou o boleto vira aviso (amarelo); sem boleto, a justificativa é que precisa estar lá.
+    anexosNf.length > 0
+      ? { texto: "PDF da nota anexado no Hub", ok: true, fonte: "anexos do Hub, agora" }
+      : r.tem_xml
+        ? { texto: "Sem PDF anexado: vai o PDF gerado do XML oficial", ok: null, fonte: "gerar o PDF no Hub chega na NFSE-L3" }
+        : { texto: "PDF da nota: falta, e o Hub não tem o XML para gerar", ok: false, fonte: "anexos do Hub, agora" },
+    ...(semBoleto
+      ? [
+          { texto: "Sem boleto no Hub: a nota vai sem ele", ok: null, fonte: "anexos do Hub, agora" },
+          {
+            texto: justificativa ? `Justificativa de ir sem boleto: "${justificativa}"` : "Justificativa de ir sem boleto: falta",
+            ok: !!justificativa,
+            fonte: "passo 3",
+          },
+        ]
+      : [{ texto: "Boleto anexado no Hub", ok: true, fonte: "anexos do Hub, agora" }]),
     { texto: "Vencimento informado", ok: !!vencimento, fonte: "passo 6" },
   ];
   const tudoOk = conferencias.every((c) => c.ok !== false);
+  const temAviso = conferencias.some((c) => c.ok === null);
   const anexosTexto = [
-    anexosNf.length ? `PDF da nota (${anexosNf.length})` : "PDF da nota: falta",
-    anexosBoleto.length ? `boleto (${anexosBoleto.length})` : "boleto: falta",
+    anexosNf.length ? `PDF da nota (${anexosNf.length})` : r.tem_xml ? "PDF da nota: gerado do XML" : "PDF da nota: falta",
+    anexosBoleto.length ? `boleto (${anexosBoleto.length})` : justificativa ? "sem boleto, justificado" : "sem boleto, falta a justificativa",
     r.tem_xml ? "XML oficial" : "XML: falta",
   ].join(" · ");
 
@@ -1268,6 +1426,7 @@ function Fluxo({
         />
         <Linha label="Retenção" valor={temRet ? formatCurrency(retTotal) : temRet === false ? "Não" : "—"} />
         <Linha label="Anexos" valor={anexosTexto} />
+        {semBoleto && <Linha label="Sem boleto" valor={justificativa ?? "falta a justificativa (passo 3)"} />}
         <Linha
           label="Pagamento"
           valor={vencimento ? `${formatCurrency(aPagar)} · vence ${formatDate(vencimento)} · pagar em ${formatDate(pagarEm)}` : formatCurrency(aPagar)}
@@ -1284,7 +1443,7 @@ function Fluxo({
               ) : c.ok === false ? (
                 <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-label="Não confere" />
               ) : (
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-label="Sem dado para conferir" />
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-label="Atenção" />
               )}
               <span className="min-w-0">
                 <span className="text-foreground">{c.texto}</span>
@@ -1297,7 +1456,7 @@ function Fluxo({
 
       <Aviso tom={tudoOk ? "neutro" : "atencao"}>
         {tudoOk
-          ? "Tudo confere nos espelhos do Hub. O envio ao Alvo chega com o motor de lançamento (NFSE-L1): nesta versão a tela só confere, nada é enviado."
+          ? `Tudo confere nos espelhos do Hub${temAviso ? " (os avisos em amarelo não impedem o lançamento)" : ""}. O envio ao Alvo chega com o motor de lançamento (NFSE-L1): nesta versão a tela só confere, nada é enviado.`
           : "Há conferências que não batem (em vermelho). Corrija antes de lançar. Nesta versão a tela só confere: nada é enviado ao Alvo."}
       </Aviso>
 
@@ -1327,12 +1486,12 @@ function Fluxo({
   );
 }
 
-function SecaoAnexo({ titulo, noHub, children }: { titulo: string; noHub: boolean; children: ReactNode }) {
+function SecaoAnexo({ titulo, selo, children }: { titulo: string; selo: { texto: string; tom: Tom }; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-2 rounded-md border border-border p-3">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-foreground">{titulo}</h3>
-        <Chip tom={noHub ? "ok" : "atencao"}>{noHub ? "No Hub" : "Falta"}</Chip>
+        <Chip tom={selo.tom}>{selo.texto}</Chip>
       </div>
       {children}
     </div>
