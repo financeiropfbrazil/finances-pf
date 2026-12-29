@@ -1,6 +1,7 @@
 /**
  * Suprimentos → Boletos (NFSE-B6). Dados fictícios. Trava o que protege o pagamento: pago não oferece a linha para copiar,
  * barrado avisa ao copiar, parcela sem boleto aparece, e nota com vários boletos vira uma linha por parcela.
+ * NFSE-B7: a agenda por dia de pagamento, os avisos (data passada, vence antes do pagamento) e o boleto ao lado.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
@@ -12,7 +13,7 @@ import type { PainelBoletos, ParcelaBoleto } from "@/services/boletosPainelServi
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 const toast = vi.fn();
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: { rpc: async () => ({ data: [], error: null }) } }));
 const carregar = vi.fn<() => Promise<PainelBoletos>>();
 vi.mock("@/services/boletosPainelService", async (original) => ({
   ...(await original<typeof import("@/services/boletosPainelService")>()),
@@ -20,6 +21,8 @@ vi.mock("@/services/boletosPainelService", async (original) => ({
 }));
 
 import SuprimentosBoletos from "@/pages/SuprimentosBoletos";
+import { conferencias } from "@/components/boletos/DetalheBoleto";
+import { agruparPorDia, diaDaConta, nomeDoDia, parcelaDe, semFimDeSemana, somar, venceAntesDoPagamento } from "@/lib/boletosAgenda";
 import { linkDaNota, noPeriodo, textoParcela, venceNoPeriodo } from "@/services/boletosPainelService";
 
 const linha = (d: string) => d.repeat(47);
@@ -47,7 +50,8 @@ const painel = (extra: Partial<PainelBoletos> = {}): PainelBoletos => ({
 });
 
 let root: Root | null = null;
-const montar = async (dados: PainelBoletos) => {
+const montar = async (dados: PainelBoletos, visao: "lista" | "agenda" = "lista") => {
+  localStorage.setItem("suprimentos_boletos", JSON.stringify({ visao, por: "programado" }));
   carregar.mockResolvedValue(dados);
   const div = document.body.appendChild(document.createElement("div"));
   root = createRoot(div);
@@ -75,7 +79,7 @@ describe("Suprimentos → Boletos", () => {
     expect(l.some((t) => t.includes("parcela 1 de 2")) && l.some((t) => t.includes("parcela 2 de 2"))).toBe(true);
     expect(l.some((t) => t.includes("FORNECEDOR 6"))).toBe(false);
     expect(l.some((t) => t.includes("FORNECEDOR 8"))).toBe(false);
-    expect(document.body.textContent).toContain("outras 1, com outra forma de pagamento");
+    expect(document.body.textContent).toContain("Outras 1 parcelas sem boleto têm outra forma de pagamento");
   });
 
   it("os cartões contam e filtram; Conferir inclui a nota sem DocFin", async () => {
@@ -162,5 +166,101 @@ describe("Suprimentos → Boletos", () => {
     expect(linkDaNota(parcela(1, {}))).toBe("/compras/notas-fiscais?de=2026-11-30&ate=2026-12-02&busca=1");
     expect(linkDaNota(parcela(1, { origem: "nfse" }))).toContain("/compras/notas-servico?");
     expect(linkDaNota(parcela(1, { chave_acesso: null }))).toBeNull();
+  });
+});
+
+// ── Agenda (NFSE-B7) ──
+const dia = (n: number) => { const d = new Date(`${hojeBR()}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+function hojeBR() { return new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }); }
+const em = (n: number) => ({ vencimento_boleto: dia(n), vencimento_alvo: dia(n), programado_para: dia(n) });
+const botao = (t: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent!.trim().startsWith(t) || b.getAttribute("aria-label")?.startsWith(t))!;
+const clicar = (b: Element) => act(async () => { b.dispatchEvent(new MouseEvent("click", { bubbles: true })); await new Promise((r) => setTimeout(r, 10)); });
+
+describe("Boletos → Agenda", () => {
+  it("organiza pela data programada, soma o dia e põe o que falta antes do que está pronto", async () => {
+    await montar(painel({
+      boletos: [parcela(1, em(0)), parcela(2, { ...em(0), situacao: "conferir", motivos: ["valor do boleto diferente"] }), parcela(3, { ...em(0), situacao: "pago" })],
+      sem_boleto: [semBoleto(7, { vencimento_alvo: dia(3), programado_para: dia(1) })],
+    }), "agenda");
+    const texto = document.body.textContent!;
+    expect(texto).toContain("Falta resolver R$\u00a0200,00 dos R$\u00a0300,00 programados para pagar");
+    expect(texto).toMatch(/Hoje, .*2 contas · R\$\u00a0200,00/);
+    expect(texto).toMatch(/Amanhã, .*1 conta · R\$\u00a0100,00/);
+    const l = linhas();
+    expect(l[0]).toContain("FORNECEDOR 2");
+    expect(l[1]).toContain("FORNECEDOR 1");
+    expect(texto).not.toContain("FORNECEDOR 3"); // pago não entra
+  });
+
+  it("avisa das datas passadas e das que vencem antes do pagamento", async () => {
+    await montar(painel({
+      boletos: [parcela(1, { ...em(-5), situacao: "barrado", motivos: ["x"] }), parcela(2, { vencimento_boleto: dia(1), vencimento_alvo: dia(20), programado_para: dia(20), vencimento_diverge: true })],
+      sem_boleto: [],
+    }), "agenda");
+    const texto = document.body.textContent!;
+    expect(texto).toContain("1 conta com data passada e ainda em aberto, R$\u00a0100,00.");
+    expect(texto).toContain("1 conta vence antes do dia do pagamento, R$\u00a0100,00.");
+    expect(texto).not.toContain("FORNECEDOR 1");
+    await clicar(botao("Ver contas"));
+    expect(document.body.textContent).toContain("FORNECEDOR 1");
+  });
+
+  it("clicar num dia do gráfico mostra só ele", async () => {
+    await montar(painel({ boletos: [parcela(1, em(0)), parcela(2, em(1))], sem_boleto: [] }), "agenda");
+    expect(linhas()).toHaveLength(2);
+    await clicar(document.querySelectorAll("section[aria-label='Próximos dias'] button")[1]);
+    expect(linhas()).toHaveLength(1);
+    expect(linhas()[0]).toContain("FORNECEDOR 2");
+    await clicar(botao("Mostrar todos os dias"));
+    expect(linhas()).toHaveLength(2);
+  });
+
+  it("clicar na conta abre o boleto com as parcelas da nota; copiar não abre", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const nota = { nota: "50", chave_acesso: "CH50", chave_docfin: 1050 };
+    await montar(painel({
+      boletos: [parcela(1, { ...em(0), ...nota, numero_parcela: "50/1-2" })],
+      sem_boleto: [semBoleto(2, { ...em(30), ...nota, sequencia: 2, numero_parcela: "50/2-2" })],
+    }), "agenda");
+    await clicar(botao("Copiar a linha digitável de"));
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("article")).toBeNull();
+    await clicar(document.querySelector("tbody tr")!);
+    const artigo = document.querySelector("article")!.textContent!;
+    expect(artigo).toContain("parcela 1 de 2");
+    expect(artigo).toContain("Parcelas desta nota");
+    expect(artigo).toContain("2 de 2");
+    expect(artigo).toContain("Falta o boleto");
+  });
+
+  it("regras de data", () => {
+    const p = parcela(1, { programado_para: "2027-01-11", vencimento_boleto: "2026-12-30", vencimento_alvo: "2027-01-11" });
+    expect(diaDaConta(p, "programado")).toBe("2027-01-11");
+    expect(diaDaConta(p, "vencimento")).toBe("2026-12-30");
+    expect(venceAntesDoPagamento(p)).toBe(true);
+    // domingo pago na segunda não é atraso; a sexta anterior é
+    expect(semFimDeSemana("2027-01-10")).toBe("2027-01-11");
+    expect(venceAntesDoPagamento({ ...p, vencimento_boleto: "2027-01-10" })).toBe(false);
+    expect(venceAntesDoPagamento({ ...p, vencimento_boleto: "2027-01-09" })).toBe(false);
+    expect(venceAntesDoPagamento({ ...p, vencimento_boleto: "2027-01-08" })).toBe(true);
+    expect(venceAntesDoPagamento({ ...p, situacao: "pago" })).toBe(false);
+    expect(nomeDoDia("2026-12-29", "2026-12-29")).toBe("Hoje, terça 29/12");
+    expect(nomeDoDia("2026-12-30", "2026-12-29")).toBe("Amanhã, quarta 30/12");
+    expect(nomeDoDia("2027-01-05", "2026-12-29")).toBe("Terça 05/01");
+    expect(parcelaDe("162/2-3")).toEqual({ n: 2, de: 3 });
+    expect(somar([parcela(1, { valor_boleto: 0.1 }), parcela(2, { valor_boleto: 0.2 })])).toBe(0.3);
+    expect(agruparPorDia([parcela(1, em(2)), parcela(2, em(1))], "programado").map((d) => d.dia)).toEqual([dia(1), dia(2)]);
+  });
+
+  it("conferências: o que pede atenção vem primeiro", () => {
+    const papel = {
+      lido: { beneficiario_nome: "OUTRO LTDA" }, conferencia: { linha: linha("1"), erros: [] },
+      confere: { vencimento: true, valor: true, pagador_pf: null, beneficiario: "diferente" }, perfeita: true,
+    } as any;
+    const c = conferencias(parcela(1, { vencimento_boleto: "2026-12-30", vencimento_alvo: "2027-01-11", programado_para: "2027-01-11" }), papel, null);
+    expect(c.map((i) => i.ok)).toEqual([false, false, false, null, true, true]);
+    expect(c.map((i) => i.texto)).toContain("Quem recebe não é o fornecedor da nota");
+    expect(conferencias(parcela(1, {}), null, null).every((i) => i.ok)).toBe(true);
   });
 });

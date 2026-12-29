@@ -350,6 +350,13 @@ export async function linkAnexoNfse(anexo: Pick<AnexoNfse, "bucket_id" | "storag
   return data.signedUrl;
 }
 
+/** O PDF em si, para mostrar dentro da tela (a pasta é privada; o gate é o da nota). */
+export async function baixarAnexoPdf(anexo: Pick<AnexoNfse, "bucket_id" | "storage_path">): Promise<Blob> {
+  const { data, error } = await supabase.storage.from(anexo.bucket_id).download(anexo.storage_path);
+  if (error || !data) throw new Error(error?.message ?? "Não foi possível abrir o anexo.");
+  return new Blob([data], { type: "application/pdf" });
+}
+
 /** Tira o anexo da nota (o arquivo fica na pasta, para histórico). */
 export async function removerAnexoNfse(id: string): Promise<void> {
   const { data, error } = await (supabase as any).rpc("nfse_anexo_remover", { p_id: id });
