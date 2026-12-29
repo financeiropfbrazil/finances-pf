@@ -14,3 +14,5 @@ select proname, proacl::text from pg_proc where proname like '%boleto_leitura%' 
 select enabled, paused_reason from public.sync_settings where job_name = 'boleto-leitura';
 select tgrelid::regclass, tgname, tgenabled from pg_trigger where tgname like 'trg_boleto_leitura%';
 select jobid, schedule, active from cron.job where jobname = 'boleto-leitura-repescagem';
+-- 6) NFSE-B3: boleto × parcela. Um boleto por parcela (o índice garante); 'conferir' traz o motivo.
+select situacao, regra, motivo, count(*), count(*) filter (where pronta) prontas from public.v_boleto_parcela group by 1, 2, 3 order by 1, 2, 3;
