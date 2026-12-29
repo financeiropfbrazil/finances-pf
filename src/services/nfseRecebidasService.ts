@@ -344,7 +344,7 @@ export async function anexarPdfNfse(chave: string, tipo: TipoAnexoNfse, arquivo:
 }
 
 /** Link temporário (5 min) para abrir o PDF — a pasta é privada. */
-export async function linkAnexoNfse(anexo: AnexoNfse): Promise<string> {
+export async function linkAnexoNfse(anexo: Pick<AnexoNfse, "bucket_id" | "storage_path">): Promise<string> {
   const { data, error } = await supabase.storage.from(anexo.bucket_id).createSignedUrl(anexo.storage_path, 300);
   if (error || !data?.signedUrl) throw new Error(error?.message ?? "Não foi possível abrir o anexo.");
   return data.signedUrl;

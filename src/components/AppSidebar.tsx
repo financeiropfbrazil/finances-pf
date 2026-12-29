@@ -7,6 +7,7 @@ import {
   Handshake,
   Wallet,
   Receipt,
+  Barcode,
   CreditCard,
   Settings,
   TrendingUp,
@@ -117,6 +118,8 @@ const suprimentosSubItems: { label: string; url: string; icon: any; perm?: strin
   { label: "Notas Fiscais", url: "/compras/notas-fiscais", icon: FileText, perm: "compras.nfe.access" },
   // NFS-e recebidas pelo ADN × Alvo (só leitura). Gate real: RPCs nfse_recebidas_* (compras.nfse.access).
   { label: "Notas de Serviço", url: "/compras/notas-servico", icon: Receipt, perm: "compras.nfse.access" },
+  // Linha digitável por parcela e o que foi para o Cashflow (NFSE-B6). Gate real: RPC boletos_painel, por origem.
+  { label: "Boletos", url: "/suprimentos/boletos", icon: Barcode, perm: "compras.nfe.access" },
   // Rastreio Req → Pagamento — admin ou papel visualizador_rastreio.
   // O gate real é a RPC (admin ou compras.rastreio.access).
   { label: "Rastreio de Compras", url: "/suprimentos/rastreio", icon: FileBarChart, perm: "compras.rastreio.access" },

@@ -51,7 +51,7 @@ import {
   desvincularPedidosNfe,
   listarNotasDoPeriodo,
 } from "@/services/nfeRecebidasService";
-import { PeriodoPicker, atalhosPeriodo, type Periodo } from "@/components/PeriodoPicker";
+import { PeriodoPicker, periodoDaUrl, type Periodo } from "@/components/PeriodoPicker";
 import { NfeDetalheEtapas, chaveDetalheNfe } from "@/components/nfe/NfeDetalheEtapas";
 import { buscarRelatorioEtapas, exportarEtapasXLSX, type LinhaEtapas } from "@/services/notasEtapasExport";
 import { buscarComentariosLote } from "@/services/notaComentariosService";
@@ -191,21 +191,6 @@ function baixarXmlNfe(nfe: { raw_xml: string | null; chave_acesso: string | null
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
   return true;
-}
-
-/** Período inicial: ?de&ate, ou ?mes&ano (links antigos), ou "Este mês". */
-function periodoDaUrl(sp: URLSearchParams): Periodo {
-  const iso = /^\d{4}-\d{2}-\d{2}$/;
-  const de = sp.get("de");
-  const ate = sp.get("ate");
-  if (de && ate && iso.test(de) && iso.test(ate) && de <= ate) return { de, ate };
-  const mes = Number(sp.get("mes"));
-  const ano = Number(sp.get("ano"));
-  if (mes >= 1 && mes <= 12 && ano >= 2000 && ano <= 2100) {
-    const p = (n: number) => String(n).padStart(2, "0");
-    return { de: `${ano}-${p(mes)}-01`, ate: `${ano}-${p(mes)}-${p(new Date(ano, mes, 0).getDate())}` };
-  }
-  return atalhosPeriodo(false)[0].periodo;
 }
 
 const ComprasNotasFiscais = () => {

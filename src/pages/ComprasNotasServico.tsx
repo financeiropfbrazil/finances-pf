@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,7 +32,7 @@ import {
   type SituacaoFisco,
 } from "@/services/nfseRecebidasService";
 import { NfseDetalheEtapas } from "@/components/nfse/NfseDetalheEtapas";
-import { PeriodoPicker, atalhosPeriodo, type Periodo } from "@/components/PeriodoPicker";
+import { PeriodoPicker, periodoDaUrl, type Periodo } from "@/components/PeriodoPicker";
 import { buscarRelatorioEtapas, exportarEtapasXLSX } from "@/services/notasEtapasExport";
 import { buscarComentariosLote } from "@/services/notaComentariosService";
 import { buscarAprovacaoPedidos, buscarSugeridosNfse, pedidosDaLinha, separarPedidos } from "@/services/pedidosNotasExport";
@@ -68,10 +68,12 @@ function baixarXml(xml: string, chave: string, numero: string | null) {
 
 const ComprasNotasServico = () => {
   const { toast } = useToast();
-  const [periodo, setPeriodo] = useState<Periodo>(() => atalhosPeriodo(false)[0].periodo);
+  // Link direto (Suprimentos → Boletos): ?de=2026-12-01&ate=2026-12-03&busca=6294.
+  const [searchParams] = useSearchParams();
+  const [periodo, setPeriodo] = useState<Periodo>(() => periodoDaUrl(searchParams));
   const [dados, setDados] = useState<ResultadoNfseRecebidas | null>(null);
   const [loading, setLoading] = useState(false);
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchTerm, setSearchTerm] = useState(() => searchParams.get("busca") ?? "");
   // Cada filtro diz qual eixo pergunta (PLANO-NFSE D6 / regra LIVRO × ESPELHO do CLAUDE.md).
   const [filtroFisco, setFiltroFisco] = useState<"todas" | SituacaoFisco>("todas");
   const [filtroAlvo, setFiltroAlvo] = useState<"todas" | SituacaoAlvo>("todas");

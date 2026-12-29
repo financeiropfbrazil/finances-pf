@@ -24,6 +24,7 @@ import Closing from "./pages/Closing";
 import ComprasNotasFiscais from "./pages/ComprasNotasFiscais";
 import ComprasNotasServico from "./pages/ComprasNotasServico";
 import ComprasNotasServicoLancar from "./pages/ComprasNotasServicoLancar";
+import SuprimentosBoletos from "./pages/SuprimentosBoletos";
 import Entidades from "./pages/Entidades";
 import EntidadesUploadCodigos from "./pages/EntidadesUploadCodigos";
 import Commodatum from "./pages/Commodatum";
@@ -407,6 +408,15 @@ function AppRoutes() {
           element={
             <PermissionRoute permKey="compras.nfse.access">
               <ComprasNotasServico />
+            </PermissionRoute>
+          }
+        />
+        {/* Boletos: linha digitável por parcela e entrega ao Cashflow (PLANO-NFSE NFSE-B6). Gate real: RPC boletos_painel */}
+        <Route
+          path="/suprimentos/boletos"
+          element={
+            <PermissionRoute permKey="compras.nfe.access">
+              <SuprimentosBoletos />
             </PermissionRoute>
           }
         />
