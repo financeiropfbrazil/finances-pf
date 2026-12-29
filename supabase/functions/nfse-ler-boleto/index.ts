@@ -1,10 +1,15 @@
 // =====================================================================
 // nfse-ler-boleto — lê a linha digitável do boleto em PDF com o Claude e confere por regra (PLANO-NFSE, Fase B).
 //
-// SÓ LEITURA: não grava em tabela, pasta nem no Alvo. Devolve o que leu e a conferência de cada boleto.
+// v3 — NFSE-B1 (29/12/2026, OK do Pedro: "Sim, faça"): a leitura de um boleto ANEXADO fica guardada em
+// boleto_leitura / boleto_leitura_controle, e dispara sozinha quando o boleto é anexado (gatilho no banco), com
+// repescagem a cada 5 minutos. Não grava na pasta nem no Alvo. O teste com PDF avulso continua sem salvar nada.
 //
-// POST, corpo JSON — um dos dois:
-//   { "anexo_id": "<uuid>" }   boleto já anexado na etapa 5 (lido da pasta do boleto pela service role)
+// POST, corpo JSON — um dos três:
+//   { "anexo_id": "<uuid>" }   boleto já anexado na etapa 5 (lido da pasta pela service role); lê e guarda. Pelo app é o
+//                              botão "Ler de novo". Com "automatico": true (só com o segredo) é o gatilho: não relê o que
+//                              já foi lido e respeita o interruptor.
+//   { "acao": "fila", "max": 12 }  só com o segredo: lê os boletos anexados ainda sem leitura (repescagem)
 //   { "pdfBase64": "..." }     teste com outro PDF, sem salvar nada
 // + "origem": "nfse" (padrão — Notas de Serviço, tabela nfse_anexo) ou "nfe" (Notas Fiscais de produto, tabela
 //   nfe_anexo, PLANO-NFE NFE-4). A origem escolhe o gate, a tabela do anexo e o CNPJ que o beneficiário deve ter.
@@ -21,10 +26,13 @@ import Anthropic from "npm:@anthropic-ai/sdk";
 import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 import { conferirLinhaDigitavel, soDigitos, type LinhaConferida } from "./boleto.ts";
 
-export const VERSAO = "v2-2026-10-30";
+export const VERSAO = "v3-2026-12-29";
 const MODELO = "claude-opus-5-5";
 const CNPJ_PF = "26602204000196"; // P&F Brasil, a pagadora esperada
 const LIMITE_BYTES = 10 * 1024 * 1024; // o mesmo da pasta nfse-boleto-pdf
+const JOB_NAME = "boleto-leitura"; // interruptor no sync_settings: vale para o automático, não para o botão
+const LEITURAS_AO_MESMO_TEMPO = 3;
+const TEMPO_DA_FILA_MS = 90_000; // não começa leitura nova depois disso
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -116,11 +124,14 @@ const json = (corpo: unknown, status = 200) =>
   new Response(JSON.stringify(corpo), { status, headers: { ...CORS, "content-type": "application/json" } });
 
 type Origem = "nfse" | "nfe";
+type LidoPor = "automatico" | "repescagem" | "botao" | "manual";
+
+const servico = () => createClient(SUPABASE_URL, SERVICE_ROLE, { auth: { persistSession: false } });
 
 /** Usuário logado com a permissão da origem (Notas de Serviço ou Notas Fiscais), ou chamada do banco com o segredo. */
-async function autorizado(req: Request, origem: Origem): Promise<{ ok: true } | { ok: false; status: number; erro: string }> {
+async function autorizado(req: Request, origem: Origem): Promise<{ ok: true; segredo: boolean } | { ok: false; status: number; erro: string }> {
   const segredo = req.headers.get("x-cron-secret");
-  if (segredo && CRON_SECRET && segredo === CRON_SECRET) return { ok: true };
+  if (segredo && CRON_SECRET && segredo === CRON_SECRET) return { ok: true, segredo: true };
   const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   if (!token) return { ok: false, status: 401, erro: "Não autorizado" };
   const cliente = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -133,12 +144,12 @@ async function autorizado(req: Request, origem: Origem): Promise<{ ok: true } | 
   if (error || pode !== true) {
     return { ok: false, status: 403, erro: origem === "nfe" ? "Sem permissão de Notas Fiscais" : "Sem permissão de Notas de Serviço" };
   }
-  return { ok: true };
+  return { ok: true, segredo: false };
 }
 
 /** PDF do anexo de boleto (ativo) + CNPJ do prestador/emitente da nota, para conferir o beneficiário. */
 async function pdfDoAnexo(anexoId: string, origem: Origem) {
-  const adm = createClient(SUPABASE_URL, SERVICE_ROLE, { auth: { persistSession: false } });
+  const adm = servico();
   const { data: anexo, error } = await adm
     .from(origem === "nfe" ? "nfe_anexo" : "nfse_anexo")
     .select("id, chave_acesso, tipo, bucket_id, storage_path, removido_em")
@@ -189,6 +200,145 @@ function conferir(lido: BoletoLido, prestador: string | null): BoletoConferido {
   };
 }
 
+/** Erro com a resposta pronta para o app (status e detalhes), além da mensagem. */
+class ErroLeitura extends Error {
+  constructor(mensagem: string, readonly status: number, readonly extra: Record<string, unknown> = {}) {
+    super(mensagem);
+  }
+}
+
+/** Manda o PDF para o Claude, tira os repetidos e confere cada boleto por regra. */
+async function lerPdf(pdf64: string, prestadorDoc: string | null, t0: number) {
+  const claude = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
+  // deno-lint-ignore no-explicit-any
+  const resposta: any = await claude.beta.messages.create({
+    model: MODELO,
+    max_tokens: 16000,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    output_config: { effort: "low", format: { type: "json_schema", schema: ESQUEMA } },
+    system: SISTEMA,
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "document", source: { type: "base64", media_type: "application/pdf", data: pdf64 } },
+          { type: "text", text: INSTRUCAO },
+        ],
+      },
+    ],
+    // deno-lint-ignore no-explicit-any
+  } as any);
+
+  const uso = {
+    modelo_solicitado: MODELO,
+    modelo_usado: resposta.model ?? null,
+    input_tokens: resposta.usage?.input_tokens ?? null,
+    output_tokens: resposta.usage?.output_tokens ?? null,
+    duracao_ms: Date.now() - t0,
+  };
+  if (resposta.stop_reason === "refusal") {
+    throw new ErroLeitura("O modelo recusou a leitura", 422, { detalhe: resposta.stop_details ?? null, uso });
+  }
+  if (resposta.stop_reason === "max_tokens") throw new ErroLeitura("Resposta cortada (max_tokens)", 422, { uso });
+
+  // deno-lint-ignore no-explicit-any
+  const textoResposta = (resposta.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+  let lidos: BoletoLido[];
+  try {
+    lidos = JSON.parse(textoResposta).boletos ?? [];
+  } catch {
+    throw new ErroLeitura("Resposta do modelo não é JSON", 422, { bruto: textoResposta.slice(0, 500), uso });
+  }
+
+  // O mesmo boleto repetido (recibo + ficha) conta uma vez.
+  const vistos = new Set<string>();
+  const boletos = lidos
+    .filter((b) => {
+      const k = soDigitos(b.linha_digitavel);
+      if (!k || vistos.has(k)) return false;
+      vistos.add(k);
+      return true;
+    })
+    .map((b) => conferir(b, prestadorDoc));
+
+  return {
+    ok: true as const,
+    versao: VERSAO,
+    boletos,
+    todas_perfeitas: boletos.length > 0 && boletos.every((b) => b.perfeita),
+    prestador_doc: prestadorDoc,
+    uso,
+  };
+}
+
+const MOTIVO_RESERVA: Record<string, string> = {
+  em_leitura: "Este boleto já está sendo lido. Aguarde alguns segundos e atualize a página.",
+  anexo_inativo: "Anexo não encontrado ou removido",
+};
+
+/** Reserva, lê, confere e guarda um boleto anexado. Sem reserva não lê (e não gasta IA). */
+async function lerEGuardar(anexoId: string, origem: Origem, lidoPor: LidoPor) {
+  const adm = servico();
+  const { data: reserva, error: errRes } = await adm.rpc("boleto_leitura_reservar", {
+    p_origem: origem, p_anexo_id: anexoId, p_lido_por: lidoPor,
+  });
+  if (errRes) throw new Error(`Reserva: ${errRes.message}`);
+  if (!reserva?.reservado) {
+    const motivo = String(reserva?.motivo ?? "sem motivo");
+    throw new ErroLeitura(MOTIVO_RESERVA[motivo] ?? `Leitura não iniciada (${motivo})`, 409, { nao_reservado: motivo });
+  }
+  try {
+    const t0 = Date.now();
+    const r = await pdfDoAnexo(anexoId, origem);
+    if (r.bytes.length > LIMITE_BYTES) throw new ErroLeitura("O PDF passa de 10 MB", 413);
+    const leitura = await lerPdf(encodeBase64(r.bytes), r.prestadorDoc, t0);
+    const { error: errGrv } = await adm.rpc("boleto_leitura_gravar", { p_anexo_id: anexoId, p_leitura: leitura });
+    if (errGrv) throw new Error(`Gravação: ${errGrv.message}`);
+    return { ...leitura, salvo: true };
+  } catch (e) {
+    const { error } = await adm.rpc("boleto_leitura_falhou", {
+      p_anexo_id: anexoId, p_erro: e instanceof Error ? e.message : String(e),
+    });
+    if (error) console.error(`[nfse-ler-boleto] falha não registrada: ${error.message}`);
+    throw e;
+  }
+}
+
+async function interruptorLigado(): Promise<boolean> {
+  const { data } = await servico().from("sync_settings").select("enabled").eq("job_name", JOB_NAME).maybeSingle();
+  return data?.enabled === true;
+}
+
+/** Repescagem: lê os anexos sem leitura, poucos por vez, e para de começar novos quando o tempo aperta. */
+async function lerFila(max: number) {
+  const { data: fila, error } = await servico().rpc("boleto_leitura_fila", { p_max: max });
+  if (error) throw new Error(`Fila: ${error.message}`);
+  const itens = (fila ?? []) as { origem: Origem; anexo_id: string }[];
+  const inicio = Date.now();
+  const saldo = { na_fila: itens.length, lidos: 0, pulados: 0, falhas: 0, input_tokens: 0, output_tokens: 0 };
+  let proximo = 0;
+  const trabalhar = async () => {
+    while (proximo < itens.length && Date.now() - inicio < TEMPO_DA_FILA_MS) {
+      const item = itens[proximo++];
+      try {
+        const l = await lerEGuardar(item.anexo_id, item.origem, "repescagem");
+        saldo.lidos++;
+        saldo.input_tokens += l.uso.input_tokens ?? 0;
+        saldo.output_tokens += l.uso.output_tokens ?? 0;
+      } catch (e) {
+        if (e instanceof ErroLeitura && e.extra.nao_reservado) saldo.pulados++;
+        else {
+          saldo.falhas++;
+          console.error(`[nfse-ler-boleto] fila ${item.anexo_id}: ${e instanceof Error ? e.message : e}`);
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: LEITURAS_AO_MESMO_TEMPO }, trabalhar));
+  return { ok: true, versao: VERSAO, ...saldo, duracao_ms: Date.now() - inicio };
+}
+
 Deno.serve(async (req) => {
   console.log(`[nfse-ler-boleto] build=edge nfse-ler-boleto ${VERSAO}`);
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -202,82 +352,27 @@ Deno.serve(async (req) => {
 
   const t0 = Date.now();
   try {
-    let pdf64: string;
-    let prestadorDoc: string | null = null;
+    const automatico = corpo?.automatico === true || corpo?.acao === "fila";
+    if (automatico) {
+      if (!acesso.segredo) return json({ ok: false, erro: "Só o banco dispara a leitura automática" }, 403);
+      if (!(await interruptorLigado())) return json({ ok: false, erro: "Leitura automática desligada no Hub" }, 503);
+    }
+    if (corpo?.acao === "fila") {
+      const max = Number.isInteger(corpo?.max) ? Math.min(Math.max(corpo.max, 1), 30) : 12;
+      return json(await lerFila(max));
+    }
     if (typeof corpo?.anexo_id === "string") {
-      const r = await pdfDoAnexo(corpo.anexo_id, origem);
-      if (r.bytes.length > LIMITE_BYTES) return json({ ok: false, erro: "O PDF passa de 10 MB" }, 413);
-      pdf64 = encodeBase64(r.bytes);
-      prestadorDoc = r.prestadorDoc;
-    } else if (typeof corpo?.pdfBase64 === "string" && corpo.pdfBase64.length > 0) {
-      pdf64 = corpo.pdfBase64.includes(",") ? corpo.pdfBase64.split(",")[1] : corpo.pdfBase64;
+      const lidoPor: LidoPor = automatico ? "automatico" : acesso.segredo ? "manual" : "botao";
+      return json(await lerEGuardar(corpo.anexo_id, origem, lidoPor));
+    }
+    if (typeof corpo?.pdfBase64 === "string" && corpo.pdfBase64.length > 0) {
+      const pdf64 = corpo.pdfBase64.includes(",") ? corpo.pdfBase64.split(",")[1] : corpo.pdfBase64;
       if (pdf64.length * 0.75 > LIMITE_BYTES) return json({ ok: false, erro: "O PDF passa de 10 MB" }, 413);
-    } else {
-      return json({ ok: false, erro: "Mande anexo_id ou pdfBase64" }, 400);
+      return json({ ...(await lerPdf(pdf64, null, t0)), salvo: false });
     }
-
-    const claude = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
-    // deno-lint-ignore no-explicit-any
-    const resposta: any = await claude.beta.messages.create({
-      model: MODELO,
-      max_tokens: 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      output_config: { effort: "low", format: { type: "json_schema", schema: ESQUEMA } },
-      system: SISTEMA,
-      messages: [
-        {
-          role: "user",
-          content: [
-            { type: "document", source: { type: "base64", media_type: "application/pdf", data: pdf64 } },
-            { type: "text", text: INSTRUCAO },
-          ],
-        },
-      ],
-      // deno-lint-ignore no-explicit-any
-    } as any);
-
-    const uso = {
-      modelo_solicitado: MODELO,
-      modelo_usado: resposta.model ?? null,
-      input_tokens: resposta.usage?.input_tokens ?? null,
-      output_tokens: resposta.usage?.output_tokens ?? null,
-      duracao_ms: Date.now() - t0,
-    };
-    if (resposta.stop_reason === "refusal") {
-      return json({ ok: false, erro: "O modelo recusou a leitura", detalhe: resposta.stop_details ?? null, uso }, 422);
-    }
-    if (resposta.stop_reason === "max_tokens") return json({ ok: false, erro: "Resposta cortada (max_tokens)", uso }, 422);
-
-    // deno-lint-ignore no-explicit-any
-    const textoResposta = (resposta.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
-    let lidos: BoletoLido[];
-    try {
-      lidos = JSON.parse(textoResposta).boletos ?? [];
-    } catch {
-      return json({ ok: false, erro: "Resposta do modelo não é JSON", bruto: textoResposta.slice(0, 500), uso }, 422);
-    }
-
-    // O mesmo boleto repetido (recibo + ficha) conta uma vez.
-    const vistos = new Set<string>();
-    const boletos = lidos
-      .filter((b) => {
-        const k = soDigitos(b.linha_digitavel);
-        if (!k || vistos.has(k)) return false;
-        vistos.add(k);
-        return true;
-      })
-      .map((b) => conferir(b, prestadorDoc));
-
-    return json({
-      ok: true,
-      versao: VERSAO,
-      boletos,
-      todas_perfeitas: boletos.length > 0 && boletos.every((b) => b.perfeita),
-      prestador_doc: prestadorDoc,
-      uso,
-    });
+    return json({ ok: false, erro: "Mande anexo_id ou pdfBase64" }, 400);
   } catch (e) {
+    if (e instanceof ErroLeitura) return json({ ok: false, erro: e.message, ...e.extra }, e.status);
     const msg = e instanceof Error ? e.message : String(e);
     console.error(`[nfse-ler-boleto] erro: ${msg}`);
     return json({ ok: false, erro: msg, uso: { duracao_ms: Date.now() - t0 } }, 500);

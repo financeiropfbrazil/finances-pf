@@ -483,7 +483,7 @@ function Etapas({
           colRef={ref(4)}
         >
           <AreaAnexos chave={n.chave_acesso} tipo="boleto" anexos={anexosBoleto} onMudou={onAtualizar} acoes={ACOES_NFE} />
-          <LeituraBoleto key={anexosBoleto.map((a) => a.id).join(",") || "sem-anexo"} anexos={anexosBoleto} leitor={lerBoletoNfe} />
+          <LeituraBoleto key={anexosBoleto.map((a) => a.id).join(",") || "sem-anexo"} anexos={anexosBoleto} leitor={lerBoletoNfe} chave={n.chave_acesso} origem="nfe" />
           <p className="text-[10px] leading-snug text-muted-foreground">
             Opcional enquanto não existe o lançamento da NF-e pelo Hub; quando existir, poderá virar pré-requisito.
           </p>

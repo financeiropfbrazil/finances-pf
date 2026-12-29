@@ -1130,7 +1130,7 @@ function Fluxo({
           }
         >
           <AreaAnexos chave={nota.chave_acesso} tipo="boleto" anexos={anexosBoleto} onMudou={anexosMudaram} />
-          {anexosBoleto.length > 0 && <LeituraBoleto anexos={anexosBoleto} />}
+          {anexosBoleto.length > 0 && <LeituraBoleto anexos={anexosBoleto} chave={nota.chave_acesso} />}
           {anexosBoleto.length === 0 && <SemBoleto justificativa={justificativa} onSalvar={setJustificativa} />}
         </SecaoAnexo>
 
@@ -1319,7 +1319,7 @@ function Fluxo({
           {vencimento && vencimento === vencPadrao && parcelaEscolhida
             ? `Da parcela ${parcelaEscolhida.sequencia} do contrato. Confira com o boleto.`
             : anexosBoleto.length > 0
-              ? "Informe o vencimento do boleto. No passo 3, \"Ler linha digitável\" mostra o vencimento lido."
+              ? "Informe o vencimento do boleto. No passo 3 aparece o vencimento lido do boleto."
               : "Informe o vencimento do boleto."}
         </Lido>
         <div className="flex flex-col gap-1.5">

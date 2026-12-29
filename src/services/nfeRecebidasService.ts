@@ -210,6 +210,6 @@ export async function removerAnexoNfe(id: string): Promise<void> {
   if (!data?.success) throw new Error(data?.mensagem ?? "Não foi possível remover o anexo.");
 }
 
-/** Leitura da linha digitável pelo mesmo Edge da NFS-e, com origem 'nfe'. Não salva nada. */
+/** Leitura da linha digitável pelo mesmo Edge da NFS-e, com origem 'nfe' (anexo: guarda; PDF avulso: não salva). */
 export const lerBoletoNfe = (entrada: { anexo: AnexoNfse } | { arquivo: File }): Promise<LeituraBoletoIA> =>
   lerBoletoNfse(entrada, "nfe");

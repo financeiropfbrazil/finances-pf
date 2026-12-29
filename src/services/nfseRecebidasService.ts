@@ -358,7 +358,7 @@ export async function removerAnexoNfse(id: string): Promise<void> {
 }
 
 // ════════════════════════════════════════════════════════════
-// LEITURA DO BOLETO PELA IA (teste da Fase B — Edge nfse-ler-boleto, só leitura)
+// LEITURA DO BOLETO PELA IA (NFSE-B1 — Edge nfse-ler-boleto; dispara sozinha ao anexar e fica em boleto_leitura)
 // ════════════════════════════════════════════════════════════
 
 export interface BoletoLidoIA {
@@ -406,6 +406,25 @@ export interface LeituraBoletoIA {
   uso: { modelo_solicitado: string; modelo_usado: string | null; input_tokens: number | null; output_tokens: number | null; duracao_ms: number };
 }
 
+/** Situação da leitura de um boleto anexado (boleto_leitura_controle + boleto_leitura). */
+export interface LeituraSalva {
+  anexo_id: string;
+  status: "pendente" | "lendo" | "lida" | "sem_boleto" | "falha";
+  lido_em: string | null;
+  /** automatico = ao anexar · repescagem = rotina de 5 em 5 min · botao = alguém clicou · manual = pelo banco */
+  lido_por: "automatico" | "repescagem" | "botao" | "manual" | null;
+  tentativas: number;
+  ultimo_erro: string | null;
+  leitura: LeituraBoletoIA | null;
+}
+
+/** Leituras guardadas dos boletos ativos da nota. Anexo recém-enviado pode ainda não estar na lista. */
+export async function buscarLeiturasBoleto(origem: "nfse" | "nfe", chave: string): Promise<LeituraSalva[]> {
+  const { data, error } = await (supabase as any).rpc("boleto_leitura_da_nota", { p_origem: origem, p_chave: chave });
+  if (error) throw new Error(error.message);
+  return (data as LeituraSalva[] | null) ?? [];
+}
+
 const lerArquivoBase64 = (arquivo: File) =>
   new Promise<string>((resolve, reject) => {
     const leitor = new FileReader();
@@ -415,8 +434,8 @@ const lerArquivoBase64 = (arquivo: File) =>
   });
 
 /**
- * Lê a(s) linha(s) digitável(is) do boleto com o Claude e confere por regra. Não salva nada.
- * Com `anexo` lê o boleto anexado na etapa 5; com `arquivo`, um PDF de teste que não vai para a pasta.
+ * Lê a(s) linha(s) digitável(is) do boleto com o Claude e confere por regra.
+ * Com `anexo` lê (de novo) o boleto anexado na etapa 5 e guarda; com `arquivo`, um PDF de teste: não salva nada.
  */
 export async function lerBoletoNfse(
   entrada: { anexo: AnexoNfse } | { arquivo: File },

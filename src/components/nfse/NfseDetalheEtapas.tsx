@@ -8,7 +8,7 @@
  * Eixos sempre com nome (PLANO-NFSE D6): "No fisco" é o ADN; "No Alvo" são os espelhos do Alvo
  * (MovEstq em rastreio_nf, títulos em fin_parcelas_pagar) — com o horário da última leitura à vista.
  */
-import { Fragment, useLayoutEffect, useRef, useState, type DragEvent, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -48,6 +48,7 @@ import { getAprovacaoPedido, getStatusPedido } from "@/lib/statusPedido";
 import {
   anexarPdfNfse,
   buscarDetalheNfse,
+  buscarLeiturasBoleto,
   lerBoletoNfse,
   linkAnexoNfse,
   removerAnexoNfse,
@@ -56,6 +57,7 @@ import {
   type BoletoConferidoIA,
   type DetalheNfse,
   type LeituraBoletoIA,
+  type LeituraSalva,
   type NfseRecebida,
   type ParcelaDocFin,
   type PedidoCandidato,
@@ -648,7 +650,7 @@ export function AreaAnexos({
 }
 
 // ════════════════════════════════════════════════════════════
-// ETAPA 5 — LEITURA DO BOLETO PELA IA (teste da Fase B: só lê, não salva nada)
+// ETAPA 5 — LINHA DIGITÁVEL DO BOLETO (NFSE-B1: lida sozinha ao anexar e guardada em boleto_leitura)
 // ════════════════════════════════════════════════════════════
 const ROTULO_BENEFICIARIO: Record<BoletoConferidoIA["confere"]["beneficiario"], { texto: string; ok: boolean | null }> = {
   igual_prestador: { texto: "Beneficiário = prestador", ok: true },
@@ -714,6 +716,14 @@ function CartaoBoletoLido({ b, indice, total }: { b: BoletoConferidoIA; indice: 
         <Selo ok={benef.ok}>{benef.texto}</Selo>
       </div>
       {c.erros.length > 0 && <p className="text-[10px] text-rose-700 dark:text-rose-300">{c.erros.join(" · ")}</p>}
+      {b.perfeita && (b.confere.pagador_pf !== true || benef.ok !== true) && (
+        <p className="text-[10px] text-amber-700 dark:text-amber-300">
+          A linha está certa, mas confira antes de pagar: {[
+            benef.ok === false ? "o beneficiário não é o fornecedor da nota" : benef.ok === null ? "o beneficiário não pôde ser conferido" : null,
+            b.confere.pagador_pf === false ? "o pagador não é a P&F" : b.confere.pagador_pf === null ? "o pagador não pôde ser conferido" : null,
+          ].filter(Boolean).join(" e ")}.
+        </p>
+      )}
       {!b.lido.linha_legivel && <p className="text-[10px] text-rose-700 dark:text-rose-300">A IA marcou dígito ilegível.</p>}
       <div className="text-[10px] leading-snug text-muted-foreground">
         {b.lido.beneficiario_nome ?? "—"} · {formatDoc(b.lido.beneficiario_cnpj)}
@@ -726,29 +736,117 @@ function CartaoBoletoLido({ b, indice, total }: { b: BoletoConferidoIA; indice: 
   );
 }
 
-/** Botões "Ler linha digitável" (boleto anexado) e "Testar outro PDF" (não salva), e o resultado. */
+/** Boleto recém-anexado: por quanto tempo esperar a leitura automática antes de oferecer o botão. */
+const ESPERA_LEITURA_MS = 3 * 60_000;
+const INTERVALO_LEITURA_MS = 4_000;
+
+function lendoAgora(anexo: AnexoNfse, salva: LeituraSalva | undefined) {
+  if (salva) return salva.status === "lendo" || salva.status === "pendente";
+  return Date.now() - Date.parse(anexo.enviado_em) < ESPERA_LEITURA_MS;
+}
+
+function ResultadoLeitura({ origem, leitura, rodape }: { origem: string; leitura: LeituraBoletoIA; rodape: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="text-[11px] text-muted-foreground">
+        <span className="font-medium text-foreground">{origem}</span> ·{" "}
+        {leitura.boletos.length === 0
+          ? "nenhuma linha digitável encontrada"
+          : `${leitura.boletos.length} boleto(s) · ${leitura.todas_perfeitas ? "todas as linhas perfeitas" : "revisar"}`}
+      </p>
+      {leitura.boletos.map((b, i) => (
+        <CartaoBoletoLido key={b.conferencia.linha || i} b={b} indice={i} total={leitura.boletos.length} />
+      ))}
+      <p className="text-[10px] text-muted-foreground">{rodape}</p>
+    </div>
+  );
+}
+
+/**
+ * Linha digitável dos boletos da nota (NFSE-B1): a leitura acontece sozinha quando o boleto é anexado e fica guardada;
+ * aqui aparece o que foi lido, com "Ler de novo". Sem `chave` (ou se a consulta falhar), sobra o botão de ler.
+ * "Testar outro PDF" lê um arquivo qualquer e não salva nada.
+ */
 export function LeituraBoleto({
   anexos,
   leitor = lerBoletoNfse,
+  chave,
+  origem = "nfse",
+  buscar = buscarLeiturasBoleto,
 }: {
-  /** NFE-19: um botão "Ler linha digitável" por boleto anexado. */
+  /** NFE-19: uma leitura por boleto anexado. */
   anexos: AnexoNfse[];
   /** Padrão: NFS-e; a tela de NF-e passa o leitor dela (o mesmo Edge, com origem 'nfe'). */
   leitor?: (entrada: { anexo: AnexoNfse } | { arquivo: File }) => Promise<LeituraBoletoIA>;
+  /** Chave de acesso da nota, para trazer as leituras guardadas. */
+  chave?: string;
+  origem?: "nfse" | "nfe";
+  buscar?: (origem: "nfse" | "nfe", chave: string) => Promise<LeituraSalva[]>;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  /** id do anexo sendo lido, ou "teste" (PDF avulso). */
+  /** id do anexo sendo lido pelo botão, ou "teste" (PDF avulso). */
   const [lendo, setLendo] = useState<string | null>(null);
+  /** null = sem informação (carregando, sem chave ou consulta falhou). */
+  const [salvas, setSalvas] = useState<LeituraSalva[] | null>(null);
+  const [carregando, setCarregando] = useState(!!chave && anexos.length > 0);
   const [resultado, setResultado] = useState<{ origem: string; leitura: LeituraBoletoIA } | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
+  // Traz as leituras guardadas e, enquanto houver boleto sendo lido, volta a perguntar a cada poucos segundos.
+  const ids = anexos.map((a) => a.id).join(",");
+  const anexosRef = useRef(anexos);
+  anexosRef.current = anexos;
+  useEffect(() => {
+    if (!chave || !ids) {
+      setSalvas(null);
+      setCarregando(false);
+      return;
+    }
+    let vivo = true;
+    let espera: ReturnType<typeof setTimeout> | undefined;
+    const inicio = Date.now();
+    const carregar = async () => {
+      try {
+        const lista = await buscar(origem, chave);
+        if (!vivo) return;
+        setSalvas(lista);
+        const falta = anexosRef.current.some((a) => lendoAgora(a, lista.find((s) => s.anexo_id === a.id)));
+        if (falta && Date.now() - inicio < ESPERA_LEITURA_MS) espera = setTimeout(carregar, INTERVALO_LEITURA_MS);
+      } catch {
+        if (vivo) setSalvas(null);
+      } finally {
+        if (vivo) setCarregando(false);
+      }
+    };
+    setCarregando(true);
+    carregar();
+    return () => {
+      vivo = false;
+      clearTimeout(espera);
+    };
+  }, [buscar, chave, ids, origem]);
+
   const ler = async (entrada: { anexo: AnexoNfse } | { arquivo: File }) => {
-    const origem = "anexo" in entrada ? entrada.anexo.nome_original : entrada.arquivo.name;
-    setLendo("anexo" in entrada ? entrada.anexo.id : "teste");
+    const anexo = "anexo" in entrada ? entrada.anexo : null;
+    setLendo(anexo?.id ?? "teste");
     setErro(null);
     setResultado(null);
     try {
-      setResultado({ origem, leitura: await leitor(entrada) });
+      const leitura = await leitor(entrada);
+      if (anexo && chave) {
+        const nova: LeituraSalva = {
+          anexo_id: anexo.id,
+          status: leitura.boletos.length > 0 ? "lida" : "sem_boleto",
+          lido_em: new Date().toISOString(),
+          lido_por: "botao",
+          tentativas: 1,
+          ultimo_erro: null,
+          leitura,
+        };
+        setSalvas((antes) => [...(antes ?? []).filter((s) => s.anexo_id !== anexo.id), nova]);
+      } else {
+        setResultado({ origem: anexo?.nome_original ?? (entrada as { arquivo: File }).arquivo.name, leitura });
+      }
     } catch (e) {
       setErro(e instanceof Error ? e.message : String(e));
     } finally {
@@ -756,6 +854,12 @@ export function LeituraBoleto({
       if (input.current) input.current.value = "";
     }
   };
+
+  const sufixo = (anexo: AnexoNfse) => (anexos.length > 1 ? ` · ${anexo.nome_original}` : "");
+  const situacoes = anexos.map((anexo) => {
+    const salva = salvas?.find((s) => s.anexo_id === anexo.id);
+    return { anexo, salva, automatica: lendo !== anexo.id && salvas !== null && lendoAgora(anexo, salva) };
+  });
 
   return (
     <div className="flex flex-col gap-2 border-t border-dashed border-border pt-2">
@@ -769,22 +873,48 @@ export function LeituraBoleto({
           if (f) ler({ arquivo: f });
         }}
       />
-      <div className="flex flex-wrap items-center gap-1.5">
-        {anexos.map((anexo) => (
-          <Button
+      {situacoes.map(({ anexo, salva }) =>
+        salva?.leitura ? (
+          <ResultadoLeitura
             key={anexo.id}
-            size="sm"
-            className="h-7 max-w-full gap-1 text-xs"
-            disabled={lendo !== null}
-            title={anexo.nome_original}
-            onClick={() => ler({ anexo })}
-          >
-            {lendo === anexo.id ? <Loader2 className="h-3 w-3 shrink-0 animate-spin" /> : <ScanLine className="h-3 w-3 shrink-0" />}
-            <span className="truncate">
-              Ler linha digitável{anexos.length > 1 ? ` · ${anexo.nome_original}` : ""}
-            </span>
-          </Button>
-        ))}
+            origem={anexo.nome_original}
+            leitura={salva.leitura}
+            rodape={`Leitura ${salva.lido_por === "botao" ? "pelo botão" : "automática"}, guardada em ${formatInstanteBrt(salva.lido_em)}`}
+          />
+        ) : null,
+      )}
+      {situacoes.map(({ anexo, salva }) =>
+        salva?.status === "falha" ? (
+          <Aviso key={anexo.id} tom="atencao">
+            A leitura automática falhou{sufixo(anexo)}: {salva.ultimo_erro ?? "sem detalhe"}.{" "}
+            {salva.tentativas < 5 ? "O Hub tenta de novo sozinho." : "Use o botão para tentar de novo."}
+          </Aviso>
+        ) : null,
+      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {!carregando &&
+          situacoes
+            .filter((s) => !s.automatica)
+            .map(({ anexo, salva }) => {
+              const relendo = !!salva?.leitura;
+              return (
+                <Button
+                  key={anexo.id}
+                  size="sm"
+                  variant={relendo ? "outline" : "default"}
+                  className="h-7 max-w-full gap-1 text-xs"
+                  disabled={lendo !== null}
+                  title={anexo.nome_original}
+                  onClick={() => ler({ anexo })}
+                >
+                  {lendo === anexo.id ? <Loader2 className="h-3 w-3 shrink-0 animate-spin" /> : <ScanLine className="h-3 w-3 shrink-0" />}
+                  <span className="truncate">
+                    {relendo ? "Ler de novo" : "Ler linha digitável"}
+                    {sufixo(anexo)}
+                  </span>
+                </Button>
+              );
+            })}
         <Button
           variant="ghost"
           size="sm"
@@ -796,25 +926,22 @@ export function LeituraBoleto({
           {lendo === "teste" ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />} Testar outro PDF (não salva)
         </Button>
       </div>
-      {lendo && <p className="text-[11px] text-muted-foreground">Lendo com IA e conferindo os dígitos… leva alguns segundos.</p>}
+      {(lendo || situacoes.some((s) => s.automatica)) && (
+        <p className="text-[11px] text-muted-foreground">Lendo a linha digitável e conferindo os dígitos… leva alguns segundos.</p>
+      )}
       {erro && <Aviso tom="atencao">Leitura falhou: {erro}</Aviso>}
       {resultado && (
-        <div className="flex flex-col gap-1.5">
-          <p className="text-[11px] text-muted-foreground">
-            <span className="font-medium text-foreground">{resultado.origem}</span> ·{" "}
-            {resultado.leitura.boletos.length === 0
-              ? "nenhuma linha digitável encontrada"
-              : `${resultado.leitura.boletos.length} boleto(s) · ${resultado.leitura.todas_perfeitas ? "todas as linhas perfeitas" : "revisar"}`}
-          </p>
-          {resultado.leitura.boletos.map((b, i) => (
-            <CartaoBoletoLido key={b.conferencia.linha || i} b={b} indice={i} total={resultado.leitura.boletos.length} />
-          ))}
-          <p className="text-[10px] text-muted-foreground">
-            Teste — nada foi salvo. {resultado.leitura.uso.modelo_usado ?? resultado.leitura.uso.modelo_solicitado} ·{" "}
-            {resultado.leitura.uso.input_tokens ?? "?"}+{resultado.leitura.uso.output_tokens ?? "?"} tokens ·{" "}
-            {(resultado.leitura.uso.duracao_ms / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} s
-          </p>
-        </div>
+        <ResultadoLeitura
+          origem={resultado.origem}
+          leitura={resultado.leitura}
+          rodape={
+            <>
+              Teste — nada foi salvo. {resultado.leitura.uso.modelo_usado ?? resultado.leitura.uso.modelo_solicitado} ·{" "}
+              {resultado.leitura.uso.input_tokens ?? "?"}+{resultado.leitura.uso.output_tokens ?? "?"} tokens ·{" "}
+              {(resultado.leitura.uso.duracao_ms / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} s
+            </>
+          }
+        />
       )}
     </div>
   );
@@ -1184,7 +1311,7 @@ function Etapas({
           colRef={ref(4)}
         >
           <AreaAnexos chave={n.chave_acesso} tipo="boleto" anexos={anexosBoleto} onMudou={onAtualizar} />
-          <LeituraBoleto key={anexosBoleto.map((a) => a.id).join(",") || "sem-anexo"} anexos={anexosBoleto} />
+          <LeituraBoleto key={anexosBoleto.map((a) => a.id).join(",") || "sem-anexo"} anexos={anexosBoleto} chave={n.chave_acesso} />
           <p className="text-[10px] leading-snug text-muted-foreground">
             Será pré-requisito para lançar a nota pelo Hub (regra em definição).
           </p>
