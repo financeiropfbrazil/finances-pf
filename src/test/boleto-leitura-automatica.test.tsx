@@ -8,14 +8,14 @@ vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
 import { LeituraBoleto } from "@/components/nfse/NfseDetalheEtapas";
 import type { AnexoNfse, BoletoConferidoIA, LeituraBoletoIA, LeituraSalva } from "@/services/nfseRecebidasService";
 
-const LINHA = "00190.00009 01022.576001 00188.832174 5 16970000021900";
+const LINHA = "00000.00000 00000.000000 00000.000000 0 00000000021900";
 const anexo = (id: string, enviado_em = "2026-12-01T12:00:00Z"): AnexoNfse => ({
   id, tipo: "boleto", bucket_id: "b", storage_path: `x/${id}.pdf`, nome_original: `${id}.pdf`, tamanho_bytes: 1, enviado_em, enviado_por: "mirlene.oliveira",
 });
 const boleto = (confere: Partial<BoletoConferidoIA["confere"]> = {}): BoletoConferidoIA => ({
   lido: {
-    linha_digitavel: LINHA, linha_legivel: true, banco_impresso: "001-9", beneficiario_nome: "RIACO", beneficiario_cnpj: "46917597000568",
-    pagador_cnpj: "26602204000196", vencimento: "2027-01-20", valor_documento: 219, nosso_numero: "1", numero_documento: "36.203", pix_copia_e_cola: null,
+    linha_digitavel: LINHA, linha_legivel: true, banco_impresso: "001-9", beneficiario_nome: "FORNECEDOR EXEMPLO", beneficiario_cnpj: "11111111000191",
+    pagador_cnpj: "26602204000196", vencimento: "2027-01-20", valor_documento: 219, nosso_numero: "1", numero_documento: "123", pix_copia_e_cola: null,
   },
   conferencia: {
     valida: true, tipo: "bancario", linha: LINHA.replace(/\D/g, ""), linha_formatada: LINHA, codigo_barras: "0", banco: "001", valor: 219,
