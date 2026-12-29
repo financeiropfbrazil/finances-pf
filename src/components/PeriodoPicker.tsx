@@ -12,7 +12,7 @@
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { DateRange } from "react-day-picker";
-import { endOfMonth, endOfYear, format, startOfMonth, startOfYear, subDays, subMonths, subYears } from "date-fns";
+import { addDays, addMonths, endOfMonth, endOfYear, format, startOfMonth, startOfYear, subDays, subMonths, subYears } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { ArrowRight, Calendar as CalendarIcon, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -30,6 +30,8 @@ import {
   type CampoPeriodo,
   type RascunhoPeriodo,
 } from "@/lib/periodo";
+
+const ANO_MIN = 2023;
 
 export interface Periodo {
   de: string | null;
@@ -54,7 +56,12 @@ const fData = (iso: string | null | undefined) => {
 };
 
 /** `permitirTudo = false` tira "Todo o histórico" (telas que precisam de De e Até definidos). */
-export function atalhosPeriodo(permitirTudo = true): { label: string; periodo: Periodo }[] {
+export interface AtalhoPeriodo {
+  label: string;
+  periodo: Periodo;
+}
+
+export function atalhosPeriodo(permitirTudo = true): AtalhoPeriodo[] {
   const hoje = new Date();
   const mesAnt = subMonths(hoje, 1);
   const anoAnt = subYears(hoje, 1);
@@ -67,6 +74,21 @@ export function atalhosPeriodo(permitirTudo = true): { label: string; periodo: P
     { label: "Ano anterior", periodo: { de: isoDia(startOfYear(anoAnt)), ate: isoDia(endOfYear(anoAnt)) } },
   ];
   return permitirTudo ? [...lista, { label: "Todo o histórico", periodo: { de: null, ate: null } }] : lista;
+}
+
+/** Atalhos para datas de vencimento: olham para a frente (os de `atalhosPeriodo` olham para trás). */
+export function atalhosVencimento(): AtalhoPeriodo[] {
+  const hoje = new Date();
+  const mesQueVem = addMonths(hoje, 1);
+  return [
+    { label: "Vencidos", periodo: { de: `${ANO_MIN}-01-01`, ate: isoDia(subDays(hoje, 1)) } },
+    { label: "Hoje", periodo: { de: isoDia(hoje), ate: isoDia(hoje) } },
+    { label: "Próximos 7 dias", periodo: { de: isoDia(hoje), ate: isoDia(addDays(hoje, 6)) } },
+    { label: "Próximos 30 dias", periodo: { de: isoDia(hoje), ate: isoDia(addDays(hoje, 29)) } },
+    { label: "Este mês", periodo: { de: isoDia(startOfMonth(hoje)), ate: isoDia(endOfMonth(hoje)) } },
+    { label: "Próximo mês", periodo: { de: isoDia(startOfMonth(mesQueVem)), ate: isoDia(endOfMonth(mesQueVem)) } },
+    { label: "Qualquer data", periodo: { de: null, ate: null } },
+  ];
 }
 
 /** Período inicial: ?de&ate, ou ?mes&ano (links antigos), ou "Este mês". */
@@ -91,7 +113,6 @@ export function rotuloPeriodo(p: Periodo): string {
   return atalho ? `${atalho.label} · ${faixa}` : faixa;
 }
 
-const ANO_MIN = 2023;
 
 /** Estilo da lista de mês/ano do react-day-picker 8 (o `select` fica invisível por cima do rótulo). */
 const CLASSES_LISTAS = {
@@ -109,16 +130,34 @@ export function PeriodoPicker({
   valor,
   onChange,
   permitirTudo = true,
+  rotulo,
+  atalhos,
 }: {
   valor: Periodo;
   onChange: (p: Periodo) => void;
   permitirTudo?: boolean;
+  /** Que data é esta ("Emissão", "Vencimento"): necessário quando a tela tem mais de um seletor. */
+  rotulo?: string;
+  /** Troca a lista de atalhos (ex.: `atalhosVencimento()`). */
+  atalhos?: AtalhoPeriodo[];
 }) {
+  const listaAtalhos = atalhos ?? atalhosPeriodo(permitirTudo);
+  /** Sem data escolhida, o calendário abre no mês passado; com atalhos próprios (vencimento), no mês atual. */
+  const mesSemData = () => (atalhos ? new Date() : subMonths(new Date(), 1));
+  const filtrando = !!(valor.de || valor.ate);
+  const textoBotao = !rotulo
+    ? rotuloPeriodo(valor)
+    : `${rotulo}: ${
+        filtrando
+          ? (listaAtalhos.find((a) => a.periodo.de === valor.de && a.periodo.ate === valor.ate)?.label ??
+            (valor.de === valor.ate ? fData(valor.de) : `${fData(valor.de)} – ${fData(valor.ate)}`))
+          : "qualquer data"
+      }`;
   const pequeno = useIsMobile();
   const [aberto, setAberto] = useState(false);
   const [r, setR] = useState<RascunhoPeriodo>({ de: valor.de, ate: valor.ate, ativo: "de" });
   const [texto, setTexto] = useState<Record<CampoPeriodo, string>>({ de: "", ate: "" });
-  const [mes, setMes] = useState<Date>(() => dataLocal(valor.de) ?? subMonths(new Date(), 1));
+  const [mes, setMes] = useState<Date>(() => dataLocal(valor.de) ?? mesSemData());
   const [hover, setHover] = useState<string | null>(null);
   const refDe = useRef<HTMLInputElement>(null);
   const refAte = useRef<HTMLInputElement>(null);
@@ -129,8 +168,9 @@ export function PeriodoPicker({
     if (!aberto) return;
     setR({ de: valor.de, ate: valor.ate, ativo: "de" });
     setTexto({ de: formatarDataBR(valor.de), ate: formatarDataBR(valor.ate) });
-    setMes(dataLocal(valor.de) ?? subMonths(new Date(), 1));
+    setMes(dataLocal(valor.de) ?? mesSemData());
     setHover(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- só ao abrir ou quando o período aplicado muda
   }, [aberto, valor.de, valor.ate]);
 
   const mudar = (novo: RascunhoPeriodo) => {
@@ -211,9 +251,9 @@ export function PeriodoPicker({
   return (
     <Popover open={aberto} onOpenChange={setAberto}>
       <PopoverTrigger asChild>
-        <Button variant="outline" className="h-9 max-w-full justify-start gap-2 font-normal">
+        <Button variant="outline" className={cn("h-9 max-w-full justify-start gap-2 font-normal", rotulo && "h-8 text-xs", rotulo && filtrando && "border-primary")}>
           <CalendarIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="truncate">{rotuloPeriodo(valor)}</span>
+          <span className="truncate">{textoBotao}</span>
           <ChevronDown className="ml-1 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         </Button>
       </PopoverTrigger>
@@ -231,7 +271,7 @@ export function PeriodoPicker({
         <div ref={refCaixa} tabIndex={-1} className="flex flex-col outline-none sm:flex-row">
           {/* Atalhos */}
           <div className="flex flex-row flex-wrap gap-1 border-b p-2 sm:w-40 sm:flex-col sm:flex-nowrap sm:border-b-0 sm:border-r">
-            {atalhosPeriodo(permitirTudo).map((a) => (
+            {listaAtalhos.map((a) => (
               <Button
                 key={a.label}
                 variant="ghost"

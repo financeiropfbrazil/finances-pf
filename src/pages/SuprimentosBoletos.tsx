@@ -5,13 +5,14 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Copy, ExternalLink, FileText, Loader2, RefreshCw } from "lucide-react";
+import { AlertTriangle, Copy, ExternalLink, FileText, Loader2, RefreshCw, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { PeriodoPicker, atalhosPeriodo, atalhosVencimento, type Periodo } from "@/components/PeriodoPicker";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { formatCurrency, formatDate, formatInstanteBrt, hojeBrt } from "@/components/nfse/nfseFormatos";
@@ -20,7 +21,9 @@ import {
   carregarPainelBoletos,
   dataDaParcela,
   linkDaNota,
+  noPeriodo,
   textoParcela,
+  venceNoPeriodo,
   type GrupoForma,
   type ParcelaBoleto,
   type SituacaoBoleto,
@@ -54,6 +57,7 @@ const semAcento = (v: string) => v.normalize("NFD").replace(/[\u0300-\u036f]/g, 
 
 /** O Cashflow busca a cada 5 minutos; passou disto, algo parou. */
 const ATRASO_MAX_MS = 20 * 60_000;
+const QUALQUER_DATA: Periodo = { de: null, ate: null };
 
 const SuprimentosBoletos = () => {
   const { toast } = useToast();
@@ -62,6 +66,8 @@ const SuprimentosBoletos = () => {
   const [busca, setBusca] = useState("");
   const [origem, setOrigem] = useState<"todas" | "nfe" | "nfse">("todas");
   const [forma, setForma] = useState<GrupoForma | "todas">("boleto");
+  const [emissao, setEmissao] = useState<Periodo>(QUALQUER_DATA);
+  const [vencimento, setVencimento] = useState<Periodo>(QUALQUER_DATA);
   const { data, isPending, isFetching, error, refetch } = useQuery({
     queryKey: ["boletos-painel"],
     queryFn: carregarPainelBoletos,
@@ -69,12 +75,12 @@ const SuprimentosBoletos = () => {
   });
 
   const hoje = hojeBrt();
-  /** Tudo o que os filtros de texto, origem e forma deixam passar; os cartões contam a partir daqui. */
+  /** Tudo o que os filtros de texto, datas, origem e forma deixam passar; os cartões contam a partir daqui. */
   const base = useMemo(() => {
     const termo = semAcento(busca.trim());
     const digitos = busca.replace(/\D/g, "");
     return [...(data?.boletos ?? []), ...(data?.sem_boleto ?? []).filter((p) => forma === "todas" || p.grupo_forma === forma)]
-      .filter((p) => origem === "todas" || p.origem === origem)
+      .filter((p) => (origem === "todas" || p.origem === origem) && noPeriodo(p.emissao, emissao) && venceNoPeriodo(p, vencimento))
       .filter(
         (p) =>
           !termo ||
@@ -82,7 +88,7 @@ const SuprimentosBoletos = () => {
           (digitos.length >= 5 && (p.linha ?? "").includes(digitos)),
       )
       .sort((a, b) => dataDaParcela(a).localeCompare(dataDaParcela(b)) || (a.chave_docfin ?? 0) - (b.chave_docfin ?? 0) || (a.sequencia ?? 0) - (b.sequencia ?? 0));
-  }, [data, busca, origem, forma]);
+  }, [data, busca, origem, forma, emissao, vencimento]);
   const resumo = useMemo(() => {
     const r = Object.fromEntries(GRUPOS.map((g) => [g.id, { n: 0, valor: 0 }])) as Record<Grupo, { n: number; valor: number }>;
     for (const p of base) {
@@ -94,6 +100,16 @@ const SuprimentosBoletos = () => {
   }, [base]);
   const linhas = base.filter((p) => (grupo ? grupoDe(p.situacao) === grupo : p.situacao !== "pago"));
   const outrasFormas = forma === "boleto" ? (data?.sem_boleto ?? []).filter((p) => p.grupo_forma !== "boleto").length : 0;
+
+  const temFiltro = !!(grupo || busca || origem !== "todas" || forma !== "boleto" || emissao.de || emissao.ate || vencimento.de || vencimento.ate);
+  const limpar = () => {
+    setGrupo(null);
+    setBusca("");
+    setOrigem("todas");
+    setForma("boleto");
+    setEmissao(QUALQUER_DATA);
+    setVencimento(QUALQUER_DATA);
+  };
 
   const entrega = data?.ultima_entrega ?? null;
   const parado = !!data && (!data.saida_ligada || !entrega || Date.parse(data.gerado_em) - Date.parse(entrega.em) > ATRASO_MAX_MS);
@@ -196,6 +212,8 @@ const SuprimentosBoletos = () => {
           value={busca}
           onChange={(e) => setBusca(e.target.value)}
         />
+        <PeriodoPicker rotulo="Vencimento" valor={vencimento} onChange={setVencimento} atalhos={atalhosVencimento()} />
+        <PeriodoPicker rotulo="Emissão" valor={emissao} onChange={setEmissao} atalhos={atalhosPeriodo().map((a) => (a.periodo.de ? a : { ...a, label: "Qualquer data" }))} />
         <Select value={origem} onValueChange={(v) => setOrigem(v as typeof origem)}>
           <SelectTrigger className="h-8 w-44 text-xs" aria-label="Tipo de nota">
             <SelectValue />
@@ -217,9 +235,14 @@ const SuprimentosBoletos = () => {
             <SelectItem value="todas">Sem boleto: todas as formas</SelectItem>
           </SelectContent>
         </Select>
+        {temFiltro && (
+          <Button variant="ghost" size="sm" className="h-8 gap-1 text-xs" onClick={limpar}>
+            <X className="h-3.5 w-3.5" /> Limpar filtros
+          </Button>
+        )}
       </div>
       <p className="-mt-4 text-[11px] text-muted-foreground">
-        Uma linha por parcela: nota com três boletos aparece em três linhas. "Sem boleto" são as parcelas em aberto no Alvo
+        Uma linha por parcela: nota com três boletos aparece em três linhas. O filtro de vencimento considera a data do Alvo e a do boleto. "Sem boleto" são as parcelas em aberto no Alvo
         sem boleto ligado{outrasFormas > 0 && `; outras ${outrasFormas}, com outra forma de pagamento no Alvo, ficam no filtro acima`}.
         Nota ainda não lançada no Alvo não tem parcela e só aparece aqui se tiver boleto anexado.
       </p>

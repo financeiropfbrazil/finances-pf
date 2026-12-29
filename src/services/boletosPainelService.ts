@@ -83,6 +83,17 @@ export function textoParcela(numero: string | null | undefined): string | null {
 /** Data que ordena a lista: o vencimento do boleto ou, sem boleto, a data programada no Alvo. */
 export const dataDaParcela = (p: ParcelaBoleto) => p.vencimento_boleto ?? p.programado_para ?? p.vencimento_alvo ?? "9999-12-31";
 
+/** Data dentro do período (extremos contam). Período vazio aceita tudo; com período, data vazia fica de fora. */
+export const noPeriodo = (iso: string | null | undefined, p: { de: string | null; ate: string | null }) =>
+  (!p.de && !p.ate) || (!!iso && (!p.de || iso.slice(0, 10) >= p.de) && (!p.ate || iso.slice(0, 10) <= p.ate));
+
+/**
+ * Vencimento da parcela: vale o do Alvo OU o impresso no boleto. Quando os dois divergem, a parcela aparece nas duas
+ * datas: filtrar só pela do Alvo esconderia um boleto que vence antes.
+ */
+export const venceNoPeriodo = (p: ParcelaBoleto, periodo: { de: string | null; ate: string | null }) =>
+  noPeriodo(p.vencimento_alvo, periodo) || noPeriodo(p.vencimento_boleto, periodo);
+
 const maisDias = (iso: string, dias: number) => {
   const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + dias);

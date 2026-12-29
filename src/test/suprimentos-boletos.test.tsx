@@ -20,7 +20,7 @@ vi.mock("@/services/boletosPainelService", async (original) => ({
 }));
 
 import SuprimentosBoletos from "@/pages/SuprimentosBoletos";
-import { linkDaNota, textoParcela } from "@/services/boletosPainelService";
+import { linkDaNota, noPeriodo, textoParcela, venceNoPeriodo } from "@/services/boletosPainelService";
 
 const linha = (d: string) => d.repeat(47);
 const parcela = (n: number, extra: Partial<ParcelaBoleto>): ParcelaBoleto => ({
@@ -124,6 +124,35 @@ describe("Suprimentos → Boletos", () => {
     await act(async () => { root!.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><SuprimentosBoletos /></MemoryRouter></QueryClientProvider>); });
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     expect(document.body.textContent).toContain("Não foi possível carregar os boletos: Sem permissão");
+  });
+
+  it("filtro de vencimento pelo atalho: conta nos cartões e o Limpar volta tudo", async () => {
+    const hoje = new Date().toLocaleDateString("sv-SE");
+    await montar(painel({
+      boletos: [parcela(1, { vencimento_boleto: hoje, vencimento_alvo: "2030-05-05" }), parcela(2, {})],
+      sem_boleto: [semBoleto(7, { vencimento_alvo: hoje })],
+    }));
+    expect(linhas()).toHaveLength(3);
+    const botao = (t: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent!.trim().startsWith(t))!;
+    await act(async () => botao("Vencimento: qualquer data").click());
+    await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "Hoje")!.click());
+    // o boleto 1 vence hoje no papel, embora o Alvo diga 2030: não pode sumir
+    expect(linhas()).toHaveLength(2);
+    expect(linhas().join()).toContain("FORNECEDOR 1");
+    expect(cartao("Enviado ao Cashflow").textContent).toContain("1");
+    expect(botao("Vencimento: Hoje")).toBeTruthy();
+    await act(async () => botao("Limpar filtros").click());
+    expect(linhas()).toHaveLength(3);
+  });
+
+  it("noPeriodo e venceNoPeriodo", () => {
+    const dez = { de: "2026-12-01", ate: "2026-12-31" };
+    expect(noPeriodo("2026-12-31", dez)).toBe(true);
+    expect(noPeriodo("2027-01-01", dez)).toBe(false);
+    expect(noPeriodo(null, dez)).toBe(false);
+    expect(noPeriodo(null, { de: null, ate: null })).toBe(true);
+    expect(venceNoPeriodo(parcela(1, { vencimento_alvo: "2027-01-11", vencimento_boleto: "2026-12-30" }), dez)).toBe(true);
+    expect(venceNoPeriodo(parcela(1, { vencimento_alvo: "2027-01-11", vencimento_boleto: "2027-01-10" }), dez)).toBe(false);
   });
 
   it("textoParcela e linkDaNota", () => {
