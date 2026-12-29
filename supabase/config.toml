@@ -118,3 +118,8 @@ verify_jwt = false
 # JWT. A auth real é o gate x-api-key = KLAUS_BOLETO_KEY na função (sem o segredo, a porta fica fechada).
 [functions.entregar-boleto-nfse]
 verify_jwt = false
+
+# exportar-boletos-cashflow (PLANO-NFSE, NFSE-B5): o Cashflow P&F BR chama sem JWT do Hub.
+# A auth real é o x-api-key (segredo CASHFLOW_BOLETOS_KEY) dentro da função.
+[functions.exportar-boletos-cashflow]
+verify_jwt = false
